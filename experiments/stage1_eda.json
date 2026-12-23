@@ -1,0 +1,65 @@
+{
+  "dataset": "Gholamreza/pquad",
+  "splits": {
+    "train": {
+      "articles": 891,
+      "unique_contexts": 8968,
+      "total_questions": 63994,
+      "answerable": 48273,
+      "unanswerable": 15721,
+      "unanswerable_pct": 24.57,
+      "context_words": {
+        "min": 7,
+        "p50": 122.0,
+        "p95": 185.0,
+        "max": 274
+      },
+      "question_words": {
+        "min": 2,
+        "p50": 9.0,
+        "p95": 20.0,
+        "max": 71
+      }
+    },
+    "validation": {
+      "articles": 120,
+      "unique_contexts": 1103,
+      "total_questions": 7976,
+      "answerable": 5995,
+      "unanswerable": 1981,
+      "unanswerable_pct": 24.84,
+      "context_words": {
+        "min": 15,
+        "p50": 118.0,
+        "p95": 182.0,
+        "max": 256
+      },
+      "question_words": {
+        "min": 2,
+        "p50": 9.0,
+        "p95": 21.0,
+        "max": 50
+      }
+    },
+    "test": {
+      "articles": 114,
+      "unique_contexts": 1059,
+      "total_questions": 8002,
+      "answerable": 6088,
+      "unanswerable": 1914,
+      "unanswerable_pct": 23.92,
+      "context_words": {
+        "min": 17,
+        "p50": 120.0,
+        "p95": 187.0,
+        "max": 328
+      },
+      "question_words": {
+        "min": 2,
+        "p50": 10.0,
+        "p95": 21.0,
+        "max": 57
+      }
+    }
+  }
+}
