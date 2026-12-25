@@ -1,0 +1,30 @@
+"""Application settings loaded from environment variables / .env."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
+
+class Settings(BaseSettings):
+    """Typed configuration for local Ollama and Gemini API integrations."""
+
+    model_config = SettingsConfigDict(
+        env_file=PROJECT_ROOT / ".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    gemini_api_key: str = ""
+    ollama_base_url: str = "http://localhost:11434"
+    ollama_embed_model: str = "bge-m3"
+    gemini_embed_model: str = "gemini-embedding-001"
+    data_dir: Path = PROJECT_ROOT / "data"
+
+
+def get_settings() -> Settings:
+    """Return a freshly loaded Settings instance."""
+    return Settings()

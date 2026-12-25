@@ -41,8 +41,8 @@ persian-rag-eval/
 | Stage / Method | Recall@1 | Recall@5 | MRR | p50 Latency |
 | :--- | :---: | :---: | :---: | :---: |
 | BM25 (Baseline) | 0.9174 | 0.9847 | 0.9451 | 4.13 ms |
-| Dense (`multilingual-e5-base`) | — | — | — | — |
-| Dense (`bge-m3`) | — | — | — | — |
+| Dense (`ollama/bge-m3`) | 0.8469 | 0.9730 | 0.8999 | 536.9 ms (e2e) / 0.13 ms (search) |
+| Dense (`gemini-embedding-001`) | — | — | — | Pending (1,000/day free quota) |
 | Hybrid + Reranker (`bge-reranker-v2-m3`) | — | — | — | — |
 | Fine-tuned | — | — | — | — |
 

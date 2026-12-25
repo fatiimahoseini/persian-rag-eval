@@ -1,0 +1,24 @@
+{
+  "stage": "stage3_dense_ollama_bge_m3",
+  "dataset": "Gholamreza/pquad",
+  "split": "validation",
+  "corpus_size": 1103,
+  "num_queries": 5995,
+  "embedding_dim": 1024,
+  "config": {
+    "provider": "ollama/bge-m3",
+    "normalizer": "normalize_text(NFKC, yeh/kaf, digits, zwnj)",
+    "similarity": "cosine (L2-normalized dot product)",
+    "top_k": 5,
+    "latency_sample_size": 30
+  },
+  "metrics": {
+    "recall_at_1": 0.8469,
+    "recall_at_5": 0.973,
+    "mrr": 0.8999,
+    "index_embed_time_s": 0.0,
+    "search_only_p50_ms": 0.13,
+    "e2e_latency_p50_ms": 536.9,
+    "e2e_latency_p95_ms": 588.9
+  }
+}
