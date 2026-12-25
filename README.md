@@ -36,11 +36,11 @@ persian-rag-eval/
 
 ## Benchmarks
 
-*Results will be populated from actual experiment runs starting in Stage 2.*
+*Evaluated on `validation` (5,995 answerable queries over 1,103 unique contexts).*
 
 | Stage / Method | Recall@1 | Recall@5 | MRR | p50 Latency |
 | :--- | :---: | :---: | :---: | :---: |
-| BM25 (Baseline) | — | — | — | — |
+| BM25 (Baseline) | 0.9174 | 0.9847 | 0.9451 | 4.13 ms |
 | Dense (`multilingual-e5-base`) | — | — | — | — |
 | Dense (`bge-m3`) | — | — | — | — |
 | Hybrid + Reranker (`bge-reranker-v2-m3`) | — | — | — | — |
