@@ -1,0 +1,29 @@
+{
+  "stage": "stage4_mvp_eval",
+  "seed": 42,
+  "num_answerable": 25,
+  "num_unanswerable": 15,
+  "reranker": "gemini-rerank/gemini-2.5-flash",
+  "generator": "gemini/gemini-2.5-flash",
+  "retrieval_before_rerank": {
+    "recall_at_1": 0.92,
+    "recall_at_5": 1.0,
+    "mrr": 0.95
+  },
+  "retrieval_after_rerank": {
+    "recall_at_1": 0.88,
+    "recall_at_5": 1.0,
+    "mrr": 0.9233,
+    "rerank_p50_ms": 6279.1,
+    "rerank_p95_ms": 11122.9
+  },
+  "generation": {
+    "exact_match": 0.44,
+    "token_f1": 0.7954,
+    "abstention_accuracy": 0.8667,
+    "gen_p50_ms": 5810.1,
+    "gen_p95_ms": 10716.4,
+    "total_input_tokens": 20619,
+    "total_output_tokens": 929
+  }
+}

@@ -1,0 +1,36 @@
+{
+  "stage": "stage4_hybrid_rrf",
+  "dataset": "Gholamreza/pquad",
+  "split": "validation",
+  "corpus_size": 1103,
+  "num_queries": 5995,
+  "dense_provider": "ollama/bge-m3",
+  "runs": [
+    {
+      "weights": [
+        1.0,
+        1.0
+      ],
+      "candidate_k": 20,
+      "rrf_k": 60,
+      "recall_at_1": 0.9151,
+      "recall_at_5": 0.9912,
+      "mrr": 0.9483,
+      "fusion_plus_bm25_p50_ms": 7.92,
+      "fusion_plus_bm25_p95_ms": 15.09
+    },
+    {
+      "weights": [
+        1.5,
+        1.0
+      ],
+      "candidate_k": 20,
+      "rrf_k": 60,
+      "recall_at_1": 0.9154,
+      "recall_at_5": 0.9892,
+      "mrr": 0.9476,
+      "fusion_plus_bm25_p50_ms": 8.21,
+      "fusion_plus_bm25_p95_ms": 15.86
+    }
+  ]
+}

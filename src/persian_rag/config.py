@@ -21,7 +21,9 @@ class Settings(BaseSettings):
     gemini_api_key: str = ""
     ollama_base_url: str = "http://localhost:11434"
     ollama_embed_model: str = "bge-m3"
+    ollama_llm_model: str = "gemma3:12b"
     gemini_embed_model: str = "gemini-embedding-001"
+    gemini_llm_model: str = "gemini-2.5-flash"
     data_dir: Path = PROJECT_ROOT / "data"
 
 

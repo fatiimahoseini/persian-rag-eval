@@ -26,10 +26,10 @@ persian-rag-eval/
 
 ## Roadmap
 
-- [ ] **Stage 1 — Data & EDA:** Inspect PQuAD, handle unanswerable questions, and build Persian text normalization.
-- [ ] **Stage 2 — BM25 Baseline:** Implement retrieval evaluation (`Recall@1`, `Recall@5`, `MRR`) and log baseline numbers.
-- [ ] **Stage 3 — Dense Retrieval:** Benchmark multilingual embeddings and expose an initial FastAPI endpoint.
-- [ ] **Stage 4 — Hybrid + Reranker + Generation (MVP):** Chunking, hybrid search, reranking, and grounded answers with citations.
+- [x] **Stage 1 — Data & EDA:** Inspect PQuAD, handle unanswerable questions, and build Persian text normalization.
+- [x] **Stage 2 — BM25 Baseline:** Implement retrieval evaluation (`Recall@1`, `Recall@5`, `MRR`) and log baseline numbers.
+- [x] **Stage 3 — Dense Retrieval:** Benchmark `bge-m3` embeddings and expose an initial FastAPI endpoint.
+- [x] **Stage 4 — Hybrid + Reranker + Generation (MVP):** Chunking, hybrid RRF search, API reranking ablation, and grounded `/ask` answers with citations & abstention.
 - [ ] **Stage 5 — Fine-tuning:** Fine-tune reranker/embedding on the train split and compare before vs. after.
 - [ ] **Stage 6 — Production Backend:** Caching, streaming, structured logging, error handling, tests, and Docker Compose.
 - [ ] **Stage 7 — Deployment & Results:** Final benchmark table, demo, and documentation.
@@ -43,8 +43,15 @@ persian-rag-eval/
 | BM25 (Baseline) | 0.9174 | 0.9847 | 0.9451 | 4.13 ms |
 | Dense (`ollama/bge-m3`) | 0.8469 | 0.9730 | 0.8999 | 536.9 ms (e2e) / 0.13 ms (search) |
 | Dense (`gemini-embedding-001`) | — | — | — | Pending (1,000/day free quota) |
-| Hybrid + Reranker (`bge-reranker-v2-m3`) | — | — | — | — |
-| Fine-tuned | — | — | — | — |
+| Hybrid RRF (`BM25 + bge-m3`) | 0.9151 | 0.9912 | 0.9483 | 7.92 ms (fusion+BM25) |
+| Hybrid + LLM Reranker (`gemini-2.5-flash`, 25q slice) | 0.8800 (vs 0.9200 pre) | 1.0000 | 0.9233 | 6.28 s |
+| **Hybrid + `BAAI/bge-reranker-v2-m3` (T4 GPU)** | **0.9738** | **0.9972** | **0.9847** | 168.32 ms (rerank) |
+| Fine-tuned (Stage 5) | — | — | — | — |
+
+### Stage 4 End-to-End QA (MVP Slice: 25 Answerable + 15 Unanswerable, `gemini-2.5-flash`)
+
+- **Token F1:** `0.7954` · **Exact Match:** `0.4400` · **Abstention Accuracy ("نمی‌دانم"):** `0.8667`
+- **Avg Tokens / Request:** `~515` input / `~23` output · **Gen p50 Latency:** `5.81 s`
 
 ## Quickstart
 

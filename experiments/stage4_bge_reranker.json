@@ -1,0 +1,20 @@
+{
+  "stage": "stage4_bge_reranker_v2_m3",
+  "dataset": "Gholamreza/pquad",
+  "split": "validation",
+  "num_queries": 5995,
+  "reranker": "BAAI/bge-reranker-v2-m3",
+  "device": "cuda",
+  "before_rerank_hybrid": {
+    "recall_at_1": 0.9151,
+    "recall_at_5": 0.9912,
+    "mrr": 0.9483
+  },
+  "after_rerank": {
+    "recall_at_1": 0.9738,
+    "recall_at_5": 0.9972,
+    "mrr": 0.9847,
+    "rerank_p50_ms": 168.32,
+    "rerank_p95_ms": 205.97
+  }
+}
