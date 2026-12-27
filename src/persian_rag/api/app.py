@@ -1,14 +1,21 @@
-"""FastAPI application for retrieval (/search) and grounded RAG QA (/ask)."""
+"""FastAPI application for retrieval (/search), grounded QA (/ask), and SSE (/ask/stream)."""
 
 from __future__ import annotations
 
+import json
 import time
+import uuid
+from collections.abc import Iterator
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import httpx
-from fastapi import FastAPI, HTTPException
+import numpy as np
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse, StreamingResponse
 
+from persian_rag.api.cache import TTLCache
+from persian_rag.api.logging_utils import configure_json_logging, request_id_ctx
 from persian_rag.api.schemas import (
     AskRequest,
     AskResponse,
@@ -18,17 +25,21 @@ from persian_rag.api.schemas import (
     SearchResponse,
 )
 from persian_rag.config import Settings, get_settings
+from persian_rag.eval.qa_metrics import is_abstention
 from persian_rag.rag.bm25 import BM25Retriever
 from persian_rag.rag.embedders import Embedder, OllamaEmbedder
 from persian_rag.rag.generate import GeminiGenerator, Generator, OllamaGenerator
 from persian_rag.rag.hybrid import HybridRetriever
+from persian_rag.rag.normalize import normalize_text
 from persian_rag.rag.reranker import GeminiListwiseReranker, Reranker
 from persian_rag.rag.vector_store import VectorIndex
+
+logger = configure_json_logging()
 
 
 @dataclass
 class RetrievalState:
-    """Holds loaded retrieval indexes and optional reranker/generator providers."""
+    """Holds loaded retrieval indexes, optional providers, and bounded TTL caches."""
 
     doc_texts: dict[str, str]
     bm25: BM25Retriever | None = None
@@ -36,6 +47,12 @@ class RetrievalState:
     embedder: Embedder | None = None
     reranker: Reranker | None = None
     generator: Generator | None = None
+    embed_cache: TTLCache[np.ndarray] = field(
+        default_factory=lambda: TTLCache(max_size=512, ttl_seconds=600.0)
+    )
+    ask_cache: TTLCache[AskResponse] = field(
+        default_factory=lambda: TTLCache(max_size=256, ttl_seconds=300.0)
+    )
 
 
 def _select_reranker(settings: Settings) -> Reranker | None:
@@ -76,15 +93,28 @@ def _load_default_state() -> RetrievalState:
     )
 
 
+def _embed_query_cached(st: RetrievalState, query: str) -> tuple[np.ndarray, bool]:
+    """Return L2-normalized query vector from cache when available."""
+    assert st.embedder is not None
+    key = f"{st.embedder.name}:{normalize_text(query)}"
+    cached_vec = st.embed_cache.get(key)
+    if cached_vec is not None:
+        return cached_vec, True
+    vec = st.embedder.embed_query(query)
+    st.embed_cache.set(key, vec)
+    return vec, False
+
+
 def _run_retrieval(
     st: RetrievalState,
     query: str,
     top_k: int,
     mode: str,
     rerank: bool,
-) -> tuple[list[tuple[str, float]], bool]:
-    """Run bm25/dense/hybrid retrieval with optional API reranking."""
+) -> tuple[list[tuple[str, float]], bool, bool]:
+    """Run bm25/dense/hybrid retrieval with optional API reranking and embed caching."""
     candidate_k = max(top_k, 15) if rerank else top_k
+    embed_cached = False
 
     try:
         if mode == "bm25":
@@ -94,13 +124,14 @@ def _run_retrieval(
         elif mode == "dense":
             if st.vector_index is None or st.embedder is None:
                 raise HTTPException(status_code=503, detail="Dense index is not loaded")
-            query_vec = st.embedder.embed_query(query)
+            query_vec, embed_cached = _embed_query_cached(st, query)
             raw_hits = st.vector_index.search(query_vec, top_k=candidate_k)
         else:
             if st.bm25 is None or st.vector_index is None or st.embedder is None:
                 raise HTTPException(status_code=503, detail="Hybrid index is not loaded")
+            query_vec, embed_cached = _embed_query_cached(st, query)
             hybrid = HybridRetriever(st.bm25, st.vector_index, st.embedder, candidate_k=20)
-            raw_hits = hybrid.retrieve(query, top_k=candidate_k)
+            raw_hits = hybrid.retrieve(query, top_k=candidate_k, query_vec=query_vec)
     except httpx.HTTPError as exc:
         provider = st.embedder.name if st.embedder else "unknown"
         raise HTTPException(
@@ -120,7 +151,11 @@ def _run_retrieval(
                 status_code=502, detail=f"Reranker backend error ({st.reranker.name}): {exc}"
             ) from exc
 
-    return raw_hits[:top_k], did_rerank
+    return raw_hits[:top_k], did_rerank, embed_cached
+
+
+def _sse_event(event: str, data: object) -> str:
+    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
 
 def create_app(state: RetrievalState | None = None) -> FastAPI:
@@ -133,13 +168,58 @@ def create_app(state: RetrievalState | None = None) -> FastAPI:
 
     app = FastAPI(
         title="Persian RAG & Eval API",
-        version="0.2.0",
+        version="0.3.0",
         lifespan=lifespan,
     )
+
+    @app.middleware("http")
+    async def request_logging_middleware(request: Request, call_next):
+        req_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex[:12]
+        token = request_id_ctx.set(req_id)
+        t0 = time.perf_counter()
+        try:
+            response = await call_next(request)
+        except Exception:
+            latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+            logger.exception(
+                "unhandled_error",
+                extra={
+                    "extra_fields": {
+                        "method": request.method,
+                        "path": request.url.path,
+                        "status_code": 500,
+                        "latency_ms": latency_ms,
+                    }
+                },
+            )
+            request_id_ctx.reset(token)
+            return JSONResponse(
+                status_code=500,
+                content={"detail": "Internal server error", "request_id": req_id},
+                headers={"X-Request-ID": req_id},
+            )
+
+        latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        response.headers["X-Request-ID"] = req_id
+        logger.info(
+            "http_request",
+            extra={
+                "extra_fields": {
+                    "method": request.method,
+                    "path": request.url.path,
+                    "status_code": response.status_code,
+                    "latency_ms": latency_ms,
+                }
+            },
+        )
+        request_id_ctx.reset(token)
+        return response
 
     @app.get("/health", response_model=HealthResponse)
     def health() -> HealthResponse:
         st: RetrievalState = app.state.retrieval
+        total_reqs = st.ask_cache.hits + st.ask_cache.misses
+        hit_rate = round(st.ask_cache.hits / total_reqs, 4) if total_reqs else 0.0
         return HealthResponse(
             status="ok",
             bm25_docs=len(st.bm25.doc_ids) if st.bm25 else 0,
@@ -147,13 +227,17 @@ def create_app(state: RetrievalState | None = None) -> FastAPI:
             dense_provider=st.embedder.name if st.embedder else None,
             reranker_provider=st.reranker.name if st.reranker else None,
             generator_provider=st.generator.name if st.generator else None,
+            cache_entries=len(st.ask_cache) + len(st.embed_cache),
+            cache_hit_rate=hit_rate,
         )
 
     @app.post("/search", response_model=SearchResponse)
     def search(req: SearchRequest) -> SearchResponse:
         st: RetrievalState = app.state.retrieval
         t0 = time.perf_counter()
-        raw_hits, did_rerank = _run_retrieval(st, req.query, req.top_k, req.mode, req.rerank)
+        raw_hits, did_rerank, embed_cached = _run_retrieval(
+            st, req.query, req.top_k, req.mode, req.rerank
+        )
         latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
         hits = [
             SearchHit(doc_id=doc_id, score=round(score, 4), text=st.doc_texts.get(doc_id, ""))
@@ -163,6 +247,7 @@ def create_app(state: RetrievalState | None = None) -> FastAPI:
             query=req.query,
             mode=req.mode,
             reranked=did_rerank,
+            cached=embed_cached,
             latency_ms=latency_ms,
             hits=hits,
         )
@@ -173,12 +258,17 @@ def create_app(state: RetrievalState | None = None) -> FastAPI:
         if st.generator is None:
             raise HTTPException(status_code=503, detail="No generator provider is configured")
 
+        cache_key = f"{normalize_text(req.query)}|{req.top_k}|{req.mode}|{req.rerank}"
+        cached_resp = st.ask_cache.get(cache_key)
+        if cached_resp is not None:
+            return cached_resp.model_copy(update={"cached": True, "latency_ms": 0.0})
+
         t0 = time.perf_counter()
-        raw_hits, did_rerank = _run_retrieval(st, req.query, req.top_k, req.mode, req.rerank)
+        raw_hits, did_rerank, _ = _run_retrieval(st, req.query, req.top_k, req.mode, req.rerank)
         contexts = [(doc_id, st.doc_texts.get(doc_id, "")) for doc_id, _ in raw_hits]
         try:
             gen_res = st.generator.generate(req.query, contexts)
-        except httpx.HTTPError as exc:
+        except (httpx.HTTPError, RuntimeError) as exc:
             raise HTTPException(
                 status_code=502, detail=f"Generator backend error ({st.generator.name}): {exc}"
             ) from exc
@@ -188,7 +278,7 @@ def create_app(state: RetrievalState | None = None) -> FastAPI:
             SearchHit(doc_id=doc_id, score=round(score, 4), text=st.doc_texts.get(doc_id, ""))
             for doc_id, score in raw_hits
         ]
-        return AskResponse(
+        response = AskResponse(
             query=req.query,
             answer=gen_res.answer,
             citations=gen_res.citations,
@@ -196,9 +286,57 @@ def create_app(state: RetrievalState | None = None) -> FastAPI:
             model=gen_res.model,
             mode=req.mode,
             reranked=did_rerank,
+            cached=False,
             latency_ms=latency_ms,
             hits=hits,
         )
+        st.ask_cache.set(cache_key, response)
+        return response
+
+    @app.post("/ask/stream")
+    def ask_stream(req: AskRequest) -> StreamingResponse:
+        st: RetrievalState = app.state.retrieval
+        if st.generator is None:
+            raise HTTPException(status_code=503, detail="No generator provider is configured")
+
+        t0 = time.perf_counter()
+        raw_hits, did_rerank, _ = _run_retrieval(st, req.query, req.top_k, req.mode, req.rerank)
+        contexts = [(doc_id, st.doc_texts.get(doc_id, "")) for doc_id, _ in raw_hits]
+        hits_payload = [
+            {"doc_id": doc_id, "score": round(score, 4), "text": st.doc_texts.get(doc_id, "")}
+            for doc_id, score in raw_hits
+        ]
+
+        def event_stream() -> Iterator[str]:
+            yield _sse_event(
+                "retrieval",
+                {"mode": req.mode, "reranked": did_rerank, "hits": hits_payload},
+            )
+            chunks: list[str] = []
+            try:
+                assert st.generator is not None
+                for token in st.generator.generate_stream(req.query, contexts):
+                    chunks.append(token)
+                    yield _sse_event("token", {"text": token})
+            except (httpx.HTTPError, RuntimeError) as exc:
+                yield _sse_event("error", {"detail": str(exc)})
+                return
+
+            full_answer = "".join(chunks).strip() or "نمی‌دانم"
+            abstained = is_abstention(full_answer)
+            citations = [] if abstained else [doc_id for doc_id, _ in raw_hits[:3]]
+            yield _sse_event(
+                "done",
+                {
+                    "answer": full_answer,
+                    "citations": citations,
+                    "abstained": abstained,
+                    "model": st.generator.name,
+                    "latency_ms": round((time.perf_counter() - t0) * 1000.0, 2),
+                },
+            )
+
+        return StreamingResponse(event_stream(), media_type="text/event-stream")
 
     return app
 

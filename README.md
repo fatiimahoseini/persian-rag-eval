@@ -31,7 +31,7 @@ persian-rag-eval/
 - [x] **Stage 3 — Dense Retrieval:** Benchmark `bge-m3` embeddings and expose an initial FastAPI endpoint.
 - [x] **Stage 4 — Hybrid + Reranker + Generation (MVP):** Chunking, hybrid RRF search, API reranking ablation, and grounded `/ask` answers with citations & abstention.
 - [x] **Stage 5 — Fine-tuning:** LoRA fine-tuned `BAAI/bge-reranker-v2-m3` on `train` with BM25 hard negatives (`Recall@1`: `0.9738 -> 0.9860`).
-- [ ] **Stage 6 — Production Backend:** Caching, streaming, structured logging, error handling, tests, and Docker Compose.
+- [x] **Stage 6 — Production Backend:** Caching, streaming, structured logging, error handling, tests, and Docker Compose.
 - [ ] **Stage 7 — Deployment & Results:** Final benchmark table, demo, and documentation.
 
 ## Benchmarks

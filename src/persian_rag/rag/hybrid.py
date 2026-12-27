@@ -53,10 +53,12 @@ class HybridRetriever:
         self.candidate_k = candidate_k
         self.rrf_k = rrf_k
 
-    def retrieve(self, query: str, top_k: int = 5) -> list[tuple[str, float]]:
+    def retrieve(
+        self, query: str, top_k: int = 5, query_vec: object | None = None
+    ) -> list[tuple[str, float]]:
         """Retrieve top_k fused (doc_id, rrf_score) hits for a raw text query."""
         fetch_k = max(self.candidate_k, top_k)
         bm25_hits = self.bm25.retrieve(query, top_k=fetch_k)
-        q_vec = self.embedder.embed_query(query)
+        q_vec = query_vec if query_vec is not None else self.embedder.embed_query(query)
         dense_hits = self.vector_index.search(q_vec, top_k=fetch_k)
         return reciprocal_rank_fusion([bm25_hits, dense_hits], rrf_k=self.rrf_k, top_k=top_k)

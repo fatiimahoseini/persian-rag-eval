@@ -43,6 +43,10 @@ class _FakeGenerator:
             model=self.name,
         )
 
+    def generate_stream(self, question: str, contexts: list[tuple[str, str]]):
+        yield "تهران "
+        yield "است."
+
 
 def _make_client() -> TestClient:
     docs = [
@@ -103,14 +107,33 @@ def test_search_bm25_dense_and_hybrid_with_rerank() -> None:
 
 def test_ask_endpoint_returns_grounded_answer_and_citations() -> None:
     with _make_client() as client:
-        resp = client.post("/ask", json={"query": "پایتخت ایران کجاست؟", "top_k": 2})
+        resp1 = client.post("/ask", json={"query": "پایتخت ایران کجاست؟", "top_k": 2})
+        resp2 = client.post("/ask", json={"query": "پایتخت ایران کجاست؟", "top_k": 2})
 
-    assert resp.status_code == 200
-    data = resp.json()
+    assert resp1.status_code == 200
+    assert "X-Request-ID" in resp1.headers
+    data = resp1.json()
     assert data["answer"] == "تهران"
     assert data["citations"] == ["d1"]
     assert data["abstained"] is False
+    assert data["cached"] is False
     assert data["model"] == "fake/llm"
+
+    assert resp2.status_code == 200
+    assert resp2.json()["cached"] is True
+
+
+def test_ask_stream_emits_sse_events() -> None:
+    with _make_client() as client:
+        resp = client.post("/ask/stream", json={"query": "پایتخت ایران کجاست؟", "top_k": 1})
+
+    assert resp.status_code == 200
+    assert resp.headers["content-type"].startswith("text/event-stream")
+    body = resp.text
+    assert "event: retrieval" in body
+    assert "event: token" in body
+    assert "event: done" in body
+    assert "تهران" in body
 
 
 def test_search_dense_returns_502_when_embedder_fails() -> None:

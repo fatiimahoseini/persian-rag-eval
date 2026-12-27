@@ -55,3 +55,19 @@ def test_ollama_generator_handles_abstention() -> None:
     res = gen.generate("جمعیت مریخ چقدر است؟", [("d1", "تهران پایتخت ایران است.")])
     assert res.abstained is True
     assert res.citations == []
+
+
+def test_gemini_generator_streams_sse_tokens() -> None:
+    sse_body = (
+        'data: {"candidates":[{"content":{"parts":[{"text":"تهران "}]}}]}\n\n'
+        'data: {"candidates":[{"content":{"parts":[{"text":"است."}]}}]}\n\n'
+        "data: [DONE]\n\n"
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=sse_body.encode("utf-8"))
+
+    gen = GeminiGenerator(api_key="test-key")
+    gen._client = httpx.Client(transport=httpx.MockTransport(handler))
+    tokens = list(gen.generate_stream("پایتخت ایران؟", [("d1", "تهران پایتخت ایران است.")]))
+    assert tokens == ["تهران ", "است."]

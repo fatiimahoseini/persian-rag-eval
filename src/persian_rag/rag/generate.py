@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -20,6 +21,12 @@ _SYSTEM_PROMPT = (
     "2. اگر پاسخ سؤال در متن‌های داده‌شده نیست یا کافی نیست، دقیقاً بنویس: «نمی‌دانم».\n"
     "3. خروجی را فقط به شکل JSON معتبر با این ساختار بده:\n"
     '{"answer": "متن پاسخ یا نمی‌دانم", "citations": ["doc_id"]}'
+)
+
+
+_STREAM_SYSTEM_PROMPT = (
+    "تو یک دستیار دقیق پرسش‌وپاسخ فارسی هستی. فقط بر اساس متن‌های داده‌شده پاسخ بده.\n"
+    "پاسخ را کوتاه، دقیق و مستقیم به فارسی بنویس. اگر پاسخ در متن نیست، دقیقاً بنویس: «نمی‌دانم»."
 )
 
 
@@ -41,6 +48,10 @@ class Generator(Protocol):
     name: str
 
     def generate(self, question: str, contexts: list[tuple[str, str]]) -> GenerationResult: ...
+
+    def generate_stream(
+        self, question: str, contexts: list[tuple[str, str]]
+    ) -> Iterator[str]: ...
 
 
 def _build_user_prompt(question: str, contexts: list[tuple[str, str]]) -> str:
@@ -114,6 +125,35 @@ class GeminiGenerator:
             output_tokens=usage.get("candidatesTokenCount"),
         )
 
+    def generate_stream(self, question: str, contexts: list[tuple[str, str]]) -> Iterator[str]:
+        """Yield incremental Persian answer tokens via Gemini SSE streaming."""
+        if not contexts:
+            yield "نمی‌دانم"
+            return
+        stream_url = (
+            f"https://generativelanguage.googleapis.com/v1beta/models/"
+            f"{self.model}:streamGenerateContent?alt=sse"
+        )
+        payload = {
+            "systemInstruction": {"parts": [{"text": _STREAM_SYSTEM_PROMPT}]},
+            "contents": [{"parts": [{"text": _build_user_prompt(question, contexts)}]}],
+            "generationConfig": {"temperature": 0.0},
+        }
+        with self._client.stream("POST", stream_url, json=payload) as resp:
+            resp.raise_for_status()
+            for line in resp.iter_lines():
+                if not line.startswith("data:"):
+                    continue
+                raw = line.removeprefix("data:").strip()
+                if not raw or raw == "[DONE]":
+                    continue
+                chunk = json.loads(raw)
+                parts = chunk.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+                for part in parts:
+                    text = part.get("text")
+                    if text:
+                        yield text
+
 
 class OllamaGenerator:
     """Grounded QA generator backed by a local Ollama /api/chat endpoint."""
@@ -161,3 +201,27 @@ class OllamaGenerator:
             input_tokens=body.get("prompt_eval_count"),
             output_tokens=body.get("eval_count"),
         )
+
+    def generate_stream(self, question: str, contexts: list[tuple[str, str]]) -> Iterator[str]:
+        """Yield incremental Persian answer tokens via local Ollama NDJSON stream."""
+        if not contexts:
+            yield "نمی‌دانم"
+            return
+        payload = {
+            "model": self.model,
+            "stream": True,
+            "options": {"temperature": 0.0},
+            "messages": [
+                {"role": "system", "content": _STREAM_SYSTEM_PROMPT},
+                {"role": "user", "content": _build_user_prompt(question, contexts)},
+            ],
+        }
+        with self._client.stream("POST", f"{self.base_url}/api/chat", json=payload) as resp:
+            resp.raise_for_status()
+            for line in resp.iter_lines():
+                if not line:
+                    continue
+                chunk = json.loads(line)
+                token = chunk.get("message", {}).get("content")
+                if token:
+                    yield token

@@ -14,6 +14,8 @@ class HealthResponse(BaseModel):
     dense_provider: str | None = None
     reranker_provider: str | None = None
     generator_provider: str | None = None
+    cache_entries: int = 0
+    cache_hit_rate: float = 0.0
 
 
 class SearchRequest(BaseModel):
@@ -33,6 +35,7 @@ class SearchResponse(BaseModel):
     query: str
     mode: Literal["bm25", "dense", "hybrid"]
     reranked: bool
+    cached: bool = False
     latency_ms: float
     hits: list[SearchHit]
 
@@ -52,5 +55,6 @@ class AskResponse(BaseModel):
     model: str
     mode: Literal["bm25", "dense", "hybrid"]
     reranked: bool
+    cached: bool = False
     latency_ms: float
     hits: list[SearchHit]
