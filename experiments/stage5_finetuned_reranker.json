@@ -1,0 +1,28 @@
+{
+  "stage": "stage5_finetuned_bge_reranker",
+  "dataset": "Gholamreza/pquad",
+  "eval_split": "validation",
+  "num_queries": 5995,
+  "config": {
+    "base_model": "BAAI/bge-reranker-v2-m3",
+    "method": "LoRA (r=8, alpha=16, targets=query,value+classifier)",
+    "train_qas": 4000,
+    "hard_negatives_per_qa": 3,
+    "epochs": 1,
+    "lr": 0.0002,
+    "seed": 42,
+    "train_time_s": 575.2
+  },
+  "base_reranker_stage4": {
+    "recall_at_1": 0.9738,
+    "recall_at_5": 0.9972,
+    "mrr": 0.9847
+  },
+  "finetuned_reranker": {
+    "recall_at_1": 0.986,
+    "recall_at_5": 0.9985,
+    "mrr": 0.9918,
+    "rerank_p50_ms": 213.25,
+    "rerank_p95_ms": 256.48
+  }
+}
