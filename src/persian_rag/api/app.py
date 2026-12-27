@@ -6,6 +6,7 @@ import time
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 
+import httpx
 from fastapi import FastAPI, HTTPException
 
 from persian_rag.api.schemas import HealthResponse, SearchHit, SearchRequest, SearchResponse
@@ -83,7 +84,13 @@ def create_app(state: RetrievalState | None = None) -> FastAPI:
         else:
             if st.vector_index is None or st.embedder is None:
                 raise HTTPException(status_code=503, detail="Dense index is not loaded")
-            query_vec = st.embedder.embed_query(req.query)
+            try:
+                query_vec = st.embedder.embed_query(req.query)
+            except httpx.HTTPError as exc:
+                raise HTTPException(
+                    status_code=502,
+                    detail=f"Embedding backend error ({st.embedder.name}): {exc}",
+                ) from exc
             raw_hits = st.vector_index.search(query_vec, top_k=req.top_k)
 
         latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)

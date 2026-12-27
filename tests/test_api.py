@@ -1,5 +1,6 @@
 """Unit tests for Stage 3 FastAPI retrieval endpoints."""
 
+import httpx
 import numpy as np
 from fastapi.testclient import TestClient
 
@@ -64,3 +65,25 @@ def test_search_bm25_and_dense() -> None:
 
     assert dense_resp.status_code == 200
     assert dense_resp.json()["hits"][0]["doc_id"] == "d1"
+
+
+def test_search_dense_returns_502_when_embedder_fails() -> None:
+    class _FailingEmbedder(_FakeEmbedder):
+        def embed_query(self, text: str) -> np.ndarray:
+            raise httpx.ConnectError("Ollama unreachable")
+
+    docs = [("d1", "تهران پایتخت ایران است.")]
+    state = RetrievalState(
+        doc_texts=dict(docs),
+        bm25=BM25Retriever(docs),
+        vector_index=VectorIndex(
+            doc_ids=["d1"],
+            texts=[docs[0][1]],
+            matrix=np.array([[1.0, 0.0]], dtype=np.float32),
+        ),
+        embedder=_FailingEmbedder(),
+    )
+    with TestClient(create_app(state)) as client:
+        resp = client.post("/search", json={"query": "تهران", "mode": "dense"})
+    assert resp.status_code == 502
+    assert "Embedding backend error" in resp.json()["detail"]

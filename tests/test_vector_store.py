@@ -43,6 +43,13 @@ def test_ollama_embedder_normalizes_vectors() -> None:
     assert np.allclose(vec, [0.6, 0.8], atol=1e-5)
 
 
+def test_ollama_embedder_bypasses_proxy_for_localhost() -> None:
+    local_emb = OllamaEmbedder(base_url="http://localhost:11434")
+    remote_emb = OllamaEmbedder(base_url="https://ollama.example.com")
+    assert local_emb._client.trust_env is False
+    assert remote_emb._client.trust_env is True
+
+
 def test_gemini_embedder_uses_header_and_task_type() -> None:
     captured_headers: dict[str, str] = {}
     captured_task_types: list[str] = []

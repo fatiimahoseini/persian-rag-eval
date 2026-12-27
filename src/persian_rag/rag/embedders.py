@@ -4,11 +4,18 @@ from __future__ import annotations
 
 import time
 from typing import Protocol
+from urllib.parse import urlparse
 
 import httpx
 import numpy as np
 
 from persian_rag.rag.normalize import normalize_text
+
+
+def _is_local_url(url: str) -> bool:
+    """Return True for loopback hosts so local services bypass system HTTP proxies."""
+    host = (urlparse(url).hostname or "").lower()
+    return host in {"localhost", "127.0.0.1", "::1"}
 
 
 def _l2_normalize(vectors: np.ndarray) -> np.ndarray:
@@ -44,7 +51,8 @@ class OllamaEmbedder:
         self.name = f"ollama/{model}"
         self.base_url = base_url.rstrip("/")
         self.batch_size = batch_size
-        self._client = httpx.Client(timeout=timeout)
+        # Bypass Windows/env HTTP proxies for local Ollama to avoid 502 proxy errors.
+        self._client = httpx.Client(timeout=timeout, trust_env=not _is_local_url(self.base_url))
 
     def _post_batch(self, batch: list[str]) -> list[list[float]]:
         delay = 1.0
