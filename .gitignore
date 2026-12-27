@@ -18,6 +18,7 @@ build/
 
 # Data, models & local caches
 data/
+models/
 *.sqlite
 *.db
 .hf_cache/

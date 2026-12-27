@@ -1,0 +1,35 @@
+{
+  "stage": "stage7_test_holdout",
+  "dataset": "Gholamreza/pquad",
+  "split": "test",
+  "corpus_size": 1059,
+  "num_answerable": 6088,
+  "num_unanswerable": 1914,
+  "retrieval_eval_time_s": 69.26,
+  "retrieval": {
+    "bm25": {
+      "recall_at_1": 0.9223,
+      "recall_at_5": 0.987,
+      "mrr": 0.9494
+    },
+    "dense_bge_m3": {
+      "recall_at_1": 0.8513,
+      "recall_at_5": 0.9709,
+      "mrr": 0.9026
+    },
+    "hybrid_rrf": {
+      "recall_at_1": 0.9238,
+      "recall_at_5": 0.9918,
+      "mrr": 0.9528
+    }
+  },
+  "generation_slice": {
+    "seed": 42,
+    "model": "gemini/gemini-2.5-flash",
+    "num_answerable": 20,
+    "num_unanswerable": 15,
+    "exact_match": 0.65,
+    "token_f1": 0.8356,
+    "abstention_accuracy": 1.0
+  }
+}

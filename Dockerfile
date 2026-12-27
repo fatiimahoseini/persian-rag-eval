@@ -1,5 +1,7 @@
 FROM python:3.12-slim
 
+ARG INSTALL_RERANKER=false
+
 WORKDIR /app
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -11,7 +13,11 @@ COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
 COPY pyproject.toml uv.lock README.md ./
 COPY src ./src
 
-RUN uv sync --frozen --no-dev
+RUN if [ "$INSTALL_RERANKER" = "true" ]; then \
+      uv sync --frozen --no-dev --extra rerank; \
+    else \
+      uv sync --frozen --no-dev; \
+    fi
 
 EXPOSE 8000
 

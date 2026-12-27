@@ -24,6 +24,9 @@ class Settings(BaseSettings):
     ollama_llm_model: str = "gemma3:12b"
     gemini_embed_model: str = "gemini-embedding-001"
     gemini_llm_model: str = "gemini-2.5-flash"
+    reranker_type: str = "auto"  # auto | cross_encoder | gemini | none
+    reranker_model: str = "BAAI/bge-reranker-v2-m3"
+    reranker_adapter_path: str = ""
     data_dir: Path = PROJECT_ROOT / "data"
 
 

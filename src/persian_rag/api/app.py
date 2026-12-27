@@ -31,7 +31,7 @@ from persian_rag.rag.embedders import Embedder, OllamaEmbedder
 from persian_rag.rag.generate import GeminiGenerator, Generator, OllamaGenerator
 from persian_rag.rag.hybrid import HybridRetriever
 from persian_rag.rag.normalize import normalize_text
-from persian_rag.rag.reranker import GeminiListwiseReranker, Reranker
+from persian_rag.rag.reranker import CrossEncoderReranker, GeminiListwiseReranker, Reranker
 from persian_rag.rag.vector_store import VectorIndex
 
 logger = configure_json_logging()
@@ -56,6 +56,19 @@ class RetrievalState:
 
 
 def _select_reranker(settings: Settings) -> Reranker | None:
+    choice = settings.reranker_type.lower()
+    if choice == "none":
+        return None
+    if choice == "cross_encoder":
+        return CrossEncoderReranker(
+            model_name=settings.reranker_model,
+            adapter_path=settings.reranker_adapter_path or None,
+        )
+    if choice == "auto" and settings.reranker_adapter_path:
+        return CrossEncoderReranker(
+            model_name=settings.reranker_model,
+            adapter_path=settings.reranker_adapter_path,
+        )
     if settings.gemini_api_key and not settings.gemini_api_key.startswith("your-"):
         return GeminiListwiseReranker(
             api_key=settings.gemini_api_key, model=settings.gemini_llm_model
