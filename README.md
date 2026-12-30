@@ -5,13 +5,17 @@ An evaluation-first Persian Question Answering (RAG) backend and reusable multi-
 - **`v1.0.0` (Benchmark Core):** Scientific evaluation pipeline on the **PQuAD** dataset (`BM25` baseline → dense `bge-m3` → hybrid `RRF` → `BAAI/bge-reranker-v2-m3` → **LoRA fine-tuning** + untouched `test` holdout).
 - **`v2.0.0` (Reusable Platform):** Upload your own `.pdf`, `.txt`, and `.md` documents, manage isolated collections alongside the ready-made `pquad-demo` collection, switch LLMs dynamically (`Ollama`, `Gemini`, `OpenAI`/compatible), optionally persist vectors in **Qdrant** via REST, and chat through a built-in RTL Persian web UI (`GET /`).
 
+## Web UI Preview
+
+![Persian RAG v2.0 RTL Web UI](documents/ui-preview.png)
+
 ## Highlights
 
 - **Evaluation-First Progression (`v1.0.0`):** Lexical `BM25` baseline → Dense `bge-m3` → Hybrid `RRF` → Cross-Encoder `BAAI/bge-reranker-v2-m3` → **LoRA Fine-tuning** with BM25 hard negatives (`Recall@1`: `0.9738 → 0.9860`, cutting rank-1 errors by **46.6%**).
 - **Persian Text Normalization:** `NFKC` composition (handles decomposed PQuAD Unicode), Arabic/Persian `ی`/`ک` unification, digit normalization, and ZWNJ cleanup.
-- **Multi-Collection Document Ingestion (`v2.0.0`):** Parse `.pdf` (`pypdf`), `.txt` (UTF-8 / CP1256 fallback), and `.md`, chunk with overlap and metadata (`filename`, `chunk_idx`, `source`), deduplicate deterministically, and isolate indexes under `data/collections/<name>/` (or optional **Qdrant** REST via `VECTOR_STORE=qdrant`).
+- **Multi-Collection Document Ingestion & OCR (`v2.0.0`):** Parse `.pdf` (`pypdf` + `PyMuPDF` fallback), `.txt` (UTF-8 / CP1256 fallback), and `.md`, with automatic **Vision-LLM OCR** (`Gemini 2.5 Flash` batched or local `Ollama` multimodal) for scanned/image-only Persian PDFs, overlapping chunking with metadata (`filename`, `chunk_idx`, `source`), deterministic deduplication, and isolated indexes under `data/collections/<name>/` (or optional **Qdrant** REST via `VECTOR_STORE=qdrant`).
 - **Dynamic Multi-Provider LLM (`v2.0.0`):** Local `Ollama` (with automatic `/api/tags` model discovery), `Google Gemini`, and `OpenAI` / compatible APIs (`OpenRouter`, `Groq`, etc.) with transient per-request API keys (`SecretStr`, never cached or logged).
-- **Built-In RTL Web UI (`v2.0.0`):** Zero-build Persian interface served directly on `GET /` with Drag & Drop uploads, collection management, provider selector, live SSE streaming, source citations, cache status, and `"نمی‌دانم"` abstention badges.
+- **Built-In RTL Web UI (`v2.0.0`):** Zero-build Persian interface styled in Periwinkle & Blush Atelier with Light/Dark mode, fixed-viewport chat layout, Drag & Drop uploads, collection management, provider selector, live SSE streaming, source citations, cache status, and `"نمی‌دانم"` abstention badges.
 - **Production FastAPI Backend:** Bounded `TTLCache`, structured JSON logging with `X-Request-ID`, and `Docker Compose` support (API + Qdrant).
 
 ## Benchmarks
@@ -62,15 +66,15 @@ persian-rag-eval/
 │   │   ├── cache.py            # Bounded thread-safe TTLCache
 │   │   ├── logging_utils.py    # Structured JSON logging + X-Request-ID
 │   │   └── schemas.py          # Pydantic request/response schemas
-│   ├── rag/                    # normalize, chunker, ingest, collections, bm25, embedders,
+│   ├── rag/                    # normalize, chunker, ingest, ocr, collections, bm25, embedders,
 │   │                           # vector_store, qdrant_store, hybrid, reranker, generate, training_data
 │   ├── eval/                   # metrics (Recall@k, MRR) and qa_metrics (EM, Token F1, abstention)
 │   └── config.py               # Typed pydantic-settings configuration (.env)
 ├── scripts/                    # EDA, BM25/Dense/Hybrid/MVP/Holdout eval runners & Colab exporter
 ├── notebooks/                  # Colab notebooks for Stage 4 Cross-Encoder & Stage 5 LoRA fine-tuning
 ├── experiments/                # Reproducible JSON reports from Stages 1–7
-├── documents/                  # Stage-by-stage engineering writeups
-├── tests/                      # Pytest suite (66 tests, offline mocked HTTP)
+├── documents/                  # Stage-by-stage engineering writeups & UI preview screenshot
+├── tests/                      # Pytest suite (73 tests, offline mocked HTTP)
 ├── Dockerfile
 └── docker-compose.yml          # FastAPI API + optional Qdrant vector database
 ```
@@ -109,7 +113,7 @@ docker compose up --build
 - `GET /health` — Service status, active vector store, collection count, providers, and cache hit rate.
 - `GET /collections` — List `pquad-demo` and user collections with document counts and source filenames.
 - `DELETE /collections/{name}` — Delete a user collection (`pquad-demo` is protected).
-- `POST /ingest` — Upload `.pdf`, `.txt`, or `.md` files (`multipart/form-data`) into a collection with chunking and embedding.
+- `POST /ingest` — Upload `.pdf`, `.txt`, or `.md` files (`multipart/form-data`) into a collection with chunking, embedding, and optional Vision-LLM OCR (`ocr=true`, `Gemini` / `Ollama`) for scanned PDFs.
 - `GET /providers/ollama/models` — Auto-discover models installed on local or custom Ollama (`/api/tags`).
 - `POST /search` — Collection-scoped retrieval (`mode: "bm25" | "dense" | "hybrid"`, `top_k`, `rerank`).
 - `POST /ask` — Grounded QA with citations, `"نمی‌دانم"` abstention, dynamic LLM overrides, and TTL caching.
