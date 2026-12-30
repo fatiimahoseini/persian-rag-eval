@@ -6,6 +6,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, SecretStr
 
+from persian_rag.rag.collections import DEFAULT_COLLECTION
+
 
 class HealthResponse(BaseModel):
     status: str
@@ -16,6 +18,8 @@ class HealthResponse(BaseModel):
     generator_provider: str | None = None
     cache_entries: int = 0
     cache_hit_rate: float = 0.0
+    vector_store: str = "local"
+    collections_count: int = 0
 
 
 class SearchRequest(BaseModel):
@@ -23,12 +27,14 @@ class SearchRequest(BaseModel):
     top_k: int = Field(default=5, ge=1, le=20)
     mode: Literal["bm25", "dense", "hybrid"] = "hybrid"
     rerank: bool = False
+    collection: str = DEFAULT_COLLECTION
 
 
 class SearchHit(BaseModel):
     doc_id: str
     score: float
     text: str
+    metadata: dict[str, object] = Field(default_factory=dict)
 
 
 class SearchResponse(BaseModel):
@@ -38,6 +44,7 @@ class SearchResponse(BaseModel):
     cached: bool = False
     latency_ms: float
     hits: list[SearchHit]
+    collection: str = DEFAULT_COLLECTION
 
 
 class AskRequest(BaseModel):
@@ -45,6 +52,7 @@ class AskRequest(BaseModel):
     top_k: int = Field(default=5, ge=1, le=10)
     mode: Literal["bm25", "dense", "hybrid"] = "hybrid"
     rerank: bool = False
+    collection: str = DEFAULT_COLLECTION
     provider: Literal["ollama", "gemini", "openai"] | None = None
     model: str | None = Field(default=None, min_length=1, max_length=128)
     api_key: SecretStr | None = Field(
@@ -79,3 +87,35 @@ class AskResponse(BaseModel):
     cached: bool = False
     latency_ms: float
     hits: list[SearchHit]
+    collection: str = DEFAULT_COLLECTION
+
+
+class CollectionItem(BaseModel):
+    name: str
+    doc_count: int
+    sources: list[str]
+    embed_model: str | None = None
+    is_demo: bool = False
+
+
+class CollectionsResponse(BaseModel):
+    collections: list[CollectionItem]
+    default_collection: str = DEFAULT_COLLECTION
+    vector_store: str = "local"
+
+
+class IngestFileResult(BaseModel):
+    filename: str
+    chunks_parsed: int
+    chunks_added: int
+
+
+class IngestResponse(BaseModel):
+    collection: str
+    files: list[IngestFileResult]
+    total_chunks_added: int
+    collection_doc_count: int
+
+
+class DeleteCollectionResponse(BaseModel):
+    deleted: str

@@ -12,7 +12,7 @@ from urllib.parse import urlparse
 
 import httpx
 import numpy as np
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from persian_rag.api.cache import TTLCache
@@ -20,7 +20,12 @@ from persian_rag.api.logging_utils import configure_json_logging, request_id_ctx
 from persian_rag.api.schemas import (
     AskRequest,
     AskResponse,
+    CollectionItem,
+    CollectionsResponse,
+    DeleteCollectionResponse,
     HealthResponse,
+    IngestFileResult,
+    IngestResponse,
     OllamaModelItem,
     OllamaModelsResponse,
     SearchHit,
@@ -30,6 +35,12 @@ from persian_rag.api.schemas import (
 from persian_rag.config import Settings, get_settings
 from persian_rag.eval.qa_metrics import is_abstention
 from persian_rag.rag.bm25 import BM25Retriever
+from persian_rag.rag.collections import (
+    DEFAULT_COLLECTION,
+    CollectionData,
+    CollectionStore,
+    validate_collection_name,
+)
 from persian_rag.rag.embedders import Embedder, OllamaEmbedder
 from persian_rag.rag.generate import (
     GeminiGenerator,
@@ -39,9 +50,13 @@ from persian_rag.rag.generate import (
     list_ollama_models,
 )
 from persian_rag.rag.hybrid import HybridRetriever
+from persian_rag.rag.ingest import ingest_bytes
 from persian_rag.rag.normalize import normalize_text
+from persian_rag.rag.qdrant_store import QdrantVectorStore
 from persian_rag.rag.reranker import CrossEncoderReranker, GeminiListwiseReranker, Reranker
 from persian_rag.rag.vector_store import VectorIndex
+
+MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 
 logger = configure_json_logging()
 
@@ -64,6 +79,7 @@ class RetrievalState:
     )
     settings: Settings = field(default_factory=get_settings)
     ollama_http_client: httpx.Client | None = None
+    collections: CollectionStore | None = None
 
 
 def _is_configured_key(key: str) -> bool:
@@ -181,27 +197,64 @@ def _resolve_generator(st: RetrievalState, req: AskRequest) -> tuple[Generator, 
 
 
 def _load_default_state() -> RetrievalState:
-    """Load cached dense index (if built), BM25 index, reranker, and LLM generator."""
+    """Load collections (demo + user), optional Qdrant store, embedder, reranker, and LLM."""
     settings = get_settings()
-    cache_dir = settings.data_dir / "cache" / "ollama_bge_m3"
-    if not (cache_dir / "vectors.npy").exists():
-        return RetrievalState(doc_texts={}, settings=settings)
+    qdrant: QdrantVectorStore | None = None
+    if settings.vector_store.lower() == "qdrant":
+        qdrant = QdrantVectorStore(
+            base_url=settings.qdrant_url,
+            api_key=settings.qdrant_api_key,
+        )
 
-    vector_index = VectorIndex.load(cache_dir)
-    doc_texts = dict(zip(vector_index.doc_ids, vector_index.texts, strict=True))
-    bm25 = BM25Retriever(list(doc_texts.items()))
+    demo_cache_dir = settings.data_dir / "cache" / "ollama_bge_m3"
+    collections = CollectionStore(
+        base_dir=settings.data_dir / "collections",
+        demo_cache_dir=demo_cache_dir,
+        demo_embed_model=f"ollama/{settings.ollama_embed_model}",
+        qdrant=qdrant,
+    )
     embedder = OllamaEmbedder(
         model=settings.ollama_embed_model,
         base_url=settings.ollama_base_url,
     )
+
+    demo = (
+        collections.get(DEFAULT_COLLECTION)
+        if collections.has_collection(DEFAULT_COLLECTION)
+        else None
+    )
     return RetrievalState(
-        doc_texts=doc_texts,
-        bm25=bm25,
-        vector_index=vector_index,
+        doc_texts=demo.doc_texts if demo else {},
+        bm25=demo.bm25 if demo else None,
+        vector_index=demo.vector_index if demo else None,
         embedder=embedder,
         reranker=_select_reranker(settings),
         generator=_select_generator(settings),
         settings=settings,
+        collections=collections,
+    )
+
+
+def _get_collection(st: RetrievalState, collection_name: str) -> CollectionData:
+    """Resolve a collection by name, falling back to legacy fields for pquad-demo."""
+    if st.collections is not None:
+        try:
+            return st.collections.get(collection_name)
+        except KeyError as exc:
+            raise HTTPException(
+                status_code=404, detail=f"Collection '{collection_name}' not found"
+            ) from exc
+
+    if collection_name != DEFAULT_COLLECTION:
+        raise HTTPException(status_code=404, detail=f"Collection '{collection_name}' not found")
+    return CollectionData(
+        name=DEFAULT_COLLECTION,
+        doc_texts=st.doc_texts,
+        doc_metadata={},
+        bm25=st.bm25,
+        vector_index=st.vector_index,
+        embed_model=st.embedder.name if st.embedder else None,
+        is_demo=True,
     )
 
 
@@ -219,30 +272,32 @@ def _embed_query_cached(st: RetrievalState, query: str) -> tuple[np.ndarray, boo
 
 def _run_retrieval(
     st: RetrievalState,
+    col: CollectionData,
     query: str,
     top_k: int,
     mode: str,
     rerank: bool,
 ) -> tuple[list[tuple[str, float]], bool, bool]:
-    """Run bm25/dense/hybrid retrieval with optional API reranking and embed caching."""
+    """Run bm25/dense/hybrid retrieval on a collection with optional reranking."""
     candidate_k = max(top_k, 15) if rerank else top_k
     embed_cached = False
+    dense_index = col.get_dense_index()
 
     try:
         if mode == "bm25":
-            if st.bm25 is None:
+            if col.bm25 is None:
                 raise HTTPException(status_code=503, detail="BM25 index is not loaded")
-            raw_hits = st.bm25.retrieve(query, top_k=candidate_k)
+            raw_hits = col.bm25.retrieve(query, top_k=candidate_k)
         elif mode == "dense":
-            if st.vector_index is None or st.embedder is None:
+            if dense_index is None or st.embedder is None:
                 raise HTTPException(status_code=503, detail="Dense index is not loaded")
             query_vec, embed_cached = _embed_query_cached(st, query)
-            raw_hits = st.vector_index.search(query_vec, top_k=candidate_k)
+            raw_hits = dense_index.search(query_vec, top_k=candidate_k)
         else:
-            if st.bm25 is None or st.vector_index is None or st.embedder is None:
+            if col.bm25 is None or dense_index is None or st.embedder is None:
                 raise HTTPException(status_code=503, detail="Hybrid index is not loaded")
             query_vec, embed_cached = _embed_query_cached(st, query)
-            hybrid = HybridRetriever(st.bm25, st.vector_index, st.embedder, candidate_k=20)
+            hybrid = HybridRetriever(col.bm25, dense_index, st.embedder, candidate_k=20)
             raw_hits = hybrid.retrieve(query, top_k=candidate_k, query_vec=query_vec)
     except httpx.HTTPError as exc:
         provider = st.embedder.name if st.embedder else "unknown"
@@ -254,7 +309,7 @@ def _run_retrieval(
     if rerank:
         if st.reranker is None:
             raise HTTPException(status_code=503, detail="No reranker provider is configured")
-        candidates = [(doc_id, st.doc_texts.get(doc_id, "")) for doc_id, _ in raw_hits]
+        candidates = [(doc_id, col.doc_texts.get(doc_id, "")) for doc_id, _ in raw_hits]
         try:
             raw_hits = st.reranker.rerank(query, candidates, top_k=top_k)
             did_rerank = True
@@ -332,6 +387,11 @@ def create_app(state: RetrievalState | None = None) -> FastAPI:
         st: RetrievalState = app.state.retrieval
         total_reqs = st.ask_cache.hits + st.ask_cache.misses
         hit_rate = round(st.ask_cache.hits / total_reqs, 4) if total_reqs else 0.0
+        col_count = (
+            len(st.collections.list_collections())
+            if st.collections is not None
+            else (1 if st.doc_texts else 0)
+        )
         return HealthResponse(
             status="ok",
             bm25_docs=len(st.bm25.doc_ids) if st.bm25 else 0,
@@ -341,18 +401,150 @@ def create_app(state: RetrievalState | None = None) -> FastAPI:
             generator_provider=st.generator.name if st.generator else None,
             cache_entries=len(st.ask_cache) + len(st.embed_cache),
             cache_hit_rate=hit_rate,
+            vector_store=st.settings.vector_store.lower(),
+            collections_count=col_count,
+        )
+
+    @app.get("/collections", response_model=CollectionsResponse)
+    def list_collections() -> CollectionsResponse:
+        st: RetrievalState = app.state.retrieval
+        if st.collections is not None:
+            infos = st.collections.list_collections()
+            items = [
+                CollectionItem(
+                    name=info.name,
+                    doc_count=info.doc_count,
+                    sources=info.sources,
+                    embed_model=info.embed_model,
+                    is_demo=info.is_demo,
+                )
+                for info in infos
+            ]
+        elif st.doc_texts:
+            items = [
+                CollectionItem(
+                    name=DEFAULT_COLLECTION,
+                    doc_count=len(st.doc_texts),
+                    sources=[],
+                    embed_model=st.embedder.name if st.embedder else None,
+                    is_demo=True,
+                )
+            ]
+        else:
+            items = []
+        return CollectionsResponse(
+            collections=items,
+            default_collection=DEFAULT_COLLECTION,
+            vector_store=st.settings.vector_store.lower(),
+        )
+
+    @app.delete("/collections/{name}", response_model=DeleteCollectionResponse)
+    def delete_collection(name: str) -> DeleteCollectionResponse:
+        st: RetrievalState = app.state.retrieval
+        if st.collections is None:
+            raise HTTPException(status_code=503, detail="Collection store is not configured")
+        try:
+            st.collections.delete(name)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except httpx.HTTPError as exc:
+            raise HTTPException(status_code=502, detail=f"Vector store error: {exc}") from exc
+        st.ask_cache.clear()
+        return DeleteCollectionResponse(deleted=name)
+
+    @app.post("/ingest", response_model=IngestResponse)
+    def ingest(
+        files: list[UploadFile] = File(...),  # noqa: B008
+        collection: str = Form(...),
+        max_words: int = Form(default=150, ge=20, le=1000),
+        overlap_words: int = Form(default=30, ge=0, le=500),
+    ) -> IngestResponse:
+        st: RetrievalState = app.state.retrieval
+        if st.collections is None or st.embedder is None:
+            raise HTTPException(
+                status_code=503, detail="Collection store and embedder must be configured"
+            )
+        if not files:
+            raise HTTPException(status_code=400, detail="At least one file is required")
+        if overlap_words >= max_words:
+            raise HTTPException(
+                status_code=400, detail="overlap_words must be smaller than max_words"
+            )
+        try:
+            col_name = validate_collection_name(collection)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        if col_name == DEFAULT_COLLECTION:
+            raise HTTPException(
+                status_code=400, detail=f"Demo collection '{DEFAULT_COLLECTION}' is read-only"
+            )
+
+        file_results: list[IngestFileResult] = []
+        total_added = 0
+        for upload in files:
+            filename = upload.filename or "document.txt"
+            data = upload.file.read()
+            if len(data) > MAX_UPLOAD_BYTES:
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"File '{filename}' exceeds max size of {MAX_UPLOAD_BYTES} bytes",
+                )
+            try:
+                chunks = ingest_bytes(
+                    data,
+                    filename,
+                    max_words=max_words,
+                    overlap_words=overlap_words,
+                )
+                added = st.collections.add_chunks(col_name, chunks, st.embedder)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            except httpx.HTTPError as exc:
+                raise HTTPException(
+                    status_code=502,
+                    detail=f"Ingestion backend error ({st.embedder.name}): {exc}",
+                ) from exc
+
+            file_results.append(
+                IngestFileResult(
+                    filename=filename,
+                    chunks_parsed=len(chunks),
+                    chunks_added=added,
+                )
+            )
+            total_added += added
+
+        if total_added > 0:
+            st.ask_cache.clear()
+        col_doc_count = (
+            st.collections.get(col_name).doc_count if st.collections.has_collection(col_name) else 0
+        )
+        return IngestResponse(
+            collection=col_name,
+            files=file_results,
+            total_chunks_added=total_added,
+            collection_doc_count=col_doc_count,
         )
 
     @app.post("/search", response_model=SearchResponse)
     def search(req: SearchRequest) -> SearchResponse:
         st: RetrievalState = app.state.retrieval
+        col = _get_collection(st, req.collection)
         t0 = time.perf_counter()
         raw_hits, did_rerank, embed_cached = _run_retrieval(
-            st, req.query, req.top_k, req.mode, req.rerank
+            st, col, req.query, req.top_k, req.mode, req.rerank
         )
         latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
         hits = [
-            SearchHit(doc_id=doc_id, score=round(score, 4), text=st.doc_texts.get(doc_id, ""))
+            SearchHit(
+                doc_id=doc_id,
+                score=round(score, 4),
+                text=col.doc_texts.get(doc_id, ""),
+                metadata=col.doc_metadata.get(doc_id, {}),
+            )
             for doc_id, score in raw_hits
         ]
         return SearchResponse(
@@ -362,6 +554,7 @@ def create_app(state: RetrievalState | None = None) -> FastAPI:
             cached=embed_cached,
             latency_ms=latency_ms,
             hits=hits,
+            collection=col.name,
         )
 
     @app.get("/providers/ollama/models", response_model=OllamaModelsResponse)
@@ -398,11 +591,12 @@ def create_app(state: RetrievalState | None = None) -> FastAPI:
     @app.post("/ask", response_model=AskResponse)
     def ask(req: AskRequest) -> AskResponse:
         st: RetrievalState = app.state.retrieval
+        col = _get_collection(st, req.collection)
         generator, is_ephemeral, secret = _resolve_generator(st, req)
         # Never cache requests that carry a caller-supplied API key.
         bypass_cache = req.api_key is not None
         cache_key = (
-            f"{normalize_text(req.query)}|{req.top_k}|{req.mode}|{req.rerank}"
+            f"{col.name}|{normalize_text(req.query)}|{req.top_k}|{req.mode}|{req.rerank}"
             f"|{generator.name}|{req.base_url or ''}"
         )
 
@@ -414,9 +608,9 @@ def create_app(state: RetrievalState | None = None) -> FastAPI:
 
             t0 = time.perf_counter()
             raw_hits, did_rerank, _ = _run_retrieval(
-                st, req.query, req.top_k, req.mode, req.rerank
+                st, col, req.query, req.top_k, req.mode, req.rerank
             )
-            contexts = [(doc_id, st.doc_texts.get(doc_id, "")) for doc_id, _ in raw_hits]
+            contexts = [(doc_id, col.doc_texts.get(doc_id, "")) for doc_id, _ in raw_hits]
             try:
                 gen_res = generator.generate(req.query, contexts)
             except (httpx.HTTPError, RuntimeError) as exc:
@@ -428,7 +622,12 @@ def create_app(state: RetrievalState | None = None) -> FastAPI:
 
             latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
             hits = [
-                SearchHit(doc_id=doc_id, score=round(score, 4), text=st.doc_texts.get(doc_id, ""))
+                SearchHit(
+                    doc_id=doc_id,
+                    score=round(score, 4),
+                    text=col.doc_texts.get(doc_id, ""),
+                    metadata=col.doc_metadata.get(doc_id, {}),
+                )
                 for doc_id, score in raw_hits
             ]
             response = AskResponse(
@@ -442,6 +641,7 @@ def create_app(state: RetrievalState | None = None) -> FastAPI:
                 cached=False,
                 latency_ms=latency_ms,
                 hits=hits,
+                collection=col.name,
             )
             if not bypass_cache:
                 st.ask_cache.set(cache_key, response)
@@ -452,27 +652,38 @@ def create_app(state: RetrievalState | None = None) -> FastAPI:
     @app.post("/ask/stream")
     def ask_stream(req: AskRequest) -> StreamingResponse:
         st: RetrievalState = app.state.retrieval
+        col = _get_collection(st, req.collection)
         generator, is_ephemeral, secret = _resolve_generator(st, req)
 
         t0 = time.perf_counter()
         try:
             raw_hits, did_rerank, _ = _run_retrieval(
-                st, req.query, req.top_k, req.mode, req.rerank
+                st, col, req.query, req.top_k, req.mode, req.rerank
             )
         except Exception:
             _close_if_ephemeral(generator, is_ephemeral)
             raise
 
-        contexts = [(doc_id, st.doc_texts.get(doc_id, "")) for doc_id, _ in raw_hits]
+        contexts = [(doc_id, col.doc_texts.get(doc_id, "")) for doc_id, _ in raw_hits]
         hits_payload = [
-            {"doc_id": doc_id, "score": round(score, 4), "text": st.doc_texts.get(doc_id, "")}
+            {
+                "doc_id": doc_id,
+                "score": round(score, 4),
+                "text": col.doc_texts.get(doc_id, ""),
+                "metadata": col.doc_metadata.get(doc_id, {}),
+            }
             for doc_id, score in raw_hits
         ]
 
         def event_stream() -> Iterator[str]:
             yield _sse_event(
                 "retrieval",
-                {"mode": req.mode, "reranked": did_rerank, "hits": hits_payload},
+                {
+                    "collection": col.name,
+                    "mode": req.mode,
+                    "reranked": did_rerank,
+                    "hits": hits_payload,
+                },
             )
             chunks: list[str] = []
             try:

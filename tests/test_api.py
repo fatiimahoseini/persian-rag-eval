@@ -3,6 +3,7 @@
 import io
 import json
 import logging
+from pathlib import Path
 
 import httpx
 import numpy as np
@@ -13,6 +14,7 @@ from persian_rag.api import app as app_module
 from persian_rag.api.app import RetrievalState, create_app
 from persian_rag.config import Settings
 from persian_rag.rag.bm25 import BM25Retriever
+from persian_rag.rag.collections import DEFAULT_COLLECTION, CollectionStore
 from persian_rag.rag.generate import GenerationResult, OpenAIGenerator
 from persian_rag.rag.vector_store import VectorIndex
 
@@ -332,3 +334,107 @@ def test_ask_dynamic_provider_validation_errors() -> None:
     assert "Gemini API key" in missing_gemini.json()["detail"]
     assert bad_url.status_code == 400
     assert "base_url" in bad_url.json()["detail"]
+
+
+def _make_collection_client(tmp_path: Path) -> TestClient:
+    demo_cache = tmp_path / "demo_cache"
+    VectorIndex(
+        doc_ids=["demo1"],
+        texts=["پاراگراف دموی تهران در مجموعه پیش‌فرض"],
+        matrix=np.array([[1.0, 0.0]], dtype=np.float32),
+    ).save(demo_cache)
+
+    store = CollectionStore(
+        base_dir=tmp_path / "collections",
+        demo_cache_dir=demo_cache,
+        demo_embed_model="fake/embedder",
+    )
+    demo = store.get(DEFAULT_COLLECTION)
+    state = RetrievalState(
+        doc_texts=demo.doc_texts,
+        bm25=demo.bm25,
+        vector_index=demo.vector_index,
+        embedder=_FakeEmbedder(),
+        generator=_FakeGenerator(),
+        collections=store,
+    )
+    return TestClient(create_app(state))
+
+
+def test_collections_ingest_search_ask_and_delete_flow(tmp_path: Path) -> None:
+    with _make_collection_client(tmp_path) as client:
+        listed = client.get("/collections")
+        assert listed.status_code == 200
+        assert [c["name"] for c in listed.json()["collections"]] == [DEFAULT_COLLECTION]
+
+        ingest_resp = client.post(
+            "/ingest",
+            data={"collection": "my-docs", "max_words": "50", "overlap_words": "10"},
+            files=[
+                ("files", ("city.txt", "تهران پایتخت ایران است.".encode(), "text/plain")),
+                ("files", ("history.md", "# تاریخ\nشهر ری نزدیک تهران است.".encode(), "text/md")),
+            ],
+        )
+        assert ingest_resp.status_code == 200
+        ingest_data = ingest_resp.json()
+        assert ingest_data["collection"] == "my-docs"
+        assert ingest_data["total_chunks_added"] == 2
+        assert ingest_data["collection_doc_count"] == 2
+
+        listed_after = client.get("/collections").json()["collections"]
+        assert [c["name"] for c in listed_after] == [DEFAULT_COLLECTION, "my-docs"]
+        assert set(listed_after[1]["sources"]) == {"city.txt", "history.md"}
+
+        search_resp = client.post(
+            "/search",
+            json={"query": "تهران", "top_k": 2, "mode": "bm25", "collection": "my-docs"},
+        )
+        assert search_resp.status_code == 200
+        hits = search_resp.json()["hits"]
+        assert search_resp.json()["collection"] == "my-docs"
+        assert hits
+        assert all(h["doc_id"] != "demo1" for h in hits)
+        assert hits[0]["metadata"]["filename"] in {"city.txt", "history.md"}
+
+        ask_resp = client.post(
+            "/ask",
+            json={"query": "پایتخت ایران؟", "top_k": 1, "mode": "bm25", "collection": "my-docs"},
+        )
+        assert ask_resp.status_code == 200
+        assert ask_resp.json()["collection"] == "my-docs"
+
+        del_resp = client.delete("/collections/my-docs")
+        assert del_resp.status_code == 200
+        assert del_resp.json()["deleted"] == "my-docs"
+
+        missing = client.post("/search", json={"query": "تهران", "collection": "my-docs"})
+        assert missing.status_code == 404
+
+
+def test_ingest_and_collection_error_cases(tmp_path: Path) -> None:
+    with _make_collection_client(tmp_path) as client:
+        bad_ext = client.post(
+            "/ingest",
+            data={"collection": "notes"},
+            files=[("files", ("doc.docx", b"binary", "application/octet-stream"))],
+        )
+        assert bad_ext.status_code == 400
+
+        demo_ingest = client.post(
+            "/ingest",
+            data={"collection": DEFAULT_COLLECTION},
+            files=[("files", ("a.txt", b"hello", "text/plain"))],
+        )
+        assert demo_ingest.status_code == 400
+
+        demo_del = client.delete(f"/collections/{DEFAULT_COLLECTION}")
+        assert demo_del.status_code == 400
+
+        missing_del = client.delete("/collections/does-not-exist")
+        assert missing_del.status_code == 404
+
+        missing_search = client.post("/search", json={"query": "تهران", "collection": "ghost"})
+        assert missing_search.status_code == 404
+
+        missing_ask = client.post("/ask", json={"query": "تهران؟", "collection": "ghost"})
+        assert missing_ask.status_code == 404

@@ -13,6 +13,7 @@ import numpy as np
 from persian_rag.rag.bm25 import BM25Retriever
 from persian_rag.rag.embedders import Embedder
 from persian_rag.rag.ingest import DocumentChunk
+from persian_rag.rag.qdrant_store import QdrantVectorIndex, QdrantVectorStore
 from persian_rag.rag.vector_store import VectorIndex
 
 DEFAULT_COLLECTION = "pquad-demo"
@@ -54,6 +55,11 @@ class CollectionData:
     vector_index: VectorIndex | None
     embed_model: str | None = None
     is_demo: bool = False
+    qdrant_index: QdrantVectorIndex | None = None
+
+    def get_dense_index(self) -> VectorIndex | QdrantVectorIndex | None:
+        """Prefer Qdrant search adapter when configured; fall back to local VectorIndex."""
+        return self.qdrant_index if self.qdrant_index is not None else self.vector_index
 
     @property
     def doc_count(self) -> int:
@@ -117,8 +123,10 @@ class CollectionStore:
         base_dir: Path,
         demo_cache_dir: Path | None = None,
         demo_embed_model: str | None = None,
+        qdrant: QdrantVectorStore | None = None,
     ) -> None:
         self.base_dir = Path(base_dir)
+        self.qdrant = qdrant
         self._collections: dict[str, CollectionData] = {}
 
         if (
@@ -145,7 +153,12 @@ class CollectionStore:
                     continue
                 if col_name in self._collections:
                     continue
-                self._collections[col_name] = _load_collection_from_dir(col_name, entry)
+                col = _load_collection_from_dir(col_name, entry)
+                if self.qdrant is not None:
+                    col.qdrant_index = QdrantVectorIndex(
+                        self.qdrant, col.name, list(col.doc_texts)
+                    )
+                self._collections[col_name] = col
 
     def _save_collection(self, col: CollectionData) -> None:
         col_dir = self.base_dir / col.name
@@ -247,6 +260,10 @@ class CollectionStore:
             merged_texts = new_texts
             merged_metas = new_metas
 
+        # Upsert into Qdrant before mutating memory/disk so failures stay consistent.
+        if self.qdrant is not None:
+            self.qdrant.upsert(col_name, new_ids, new_texts, new_vecs, new_metas)
+
         col.vector_index = VectorIndex(
             doc_ids=merged_ids,
             texts=merged_texts,
@@ -258,6 +275,8 @@ class CollectionStore:
             col.doc_metadata[chunk.doc_id] = chunk.to_metadata()
         col.bm25 = BM25Retriever(list(col.doc_texts.items()))
         col.embed_model = embedder.name
+        if self.qdrant is not None:
+            col.qdrant_index = QdrantVectorIndex(self.qdrant, col_name, list(col.doc_texts))
         self._save_collection(col)
         return len(new_chunks)
 
@@ -268,6 +287,8 @@ class CollectionStore:
             raise KeyError(f"Collection '{col_name}' not found")
         if self._collections[col_name].is_demo:
             raise ValueError(f"Demo collection '{col_name}' cannot be deleted")
+        if self.qdrant is not None:
+            self.qdrant.delete_collection(col_name)
         self._collections.pop(col_name)
         col_dir = self.base_dir / col_name
         shutil.rmtree(col_dir, ignore_errors=True)

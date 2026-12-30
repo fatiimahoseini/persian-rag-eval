@@ -12,10 +12,12 @@ services:
       - .env
     environment:
       - OLLAMA_BASE_URL=http://host.docker.internal:11434
+      - VECTOR_STORE=${VECTOR_STORE:-local}
+      - QDRANT_URL=${QDRANT_URL:-http://qdrant:6333}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
-      - ./data:/app/data:ro
+      - ./data:/app/data
       - ./models:/app/models:ro
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
@@ -23,3 +25,15 @@ services:
       timeout: 5s
       retries: 3
     restart: unless-stopped
+
+  qdrant:
+    image: qdrant/qdrant:latest
+    container_name: persian-rag-qdrant
+    ports:
+      - "6333:6333"
+    volumes:
+      - qdrant_storage:/qdrant/storage
+    restart: unless-stopped
+
+volumes:
+  qdrant_storage:

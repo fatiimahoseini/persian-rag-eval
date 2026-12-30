@@ -47,6 +47,10 @@ class TTLCache[T]:
             while len(self._store) > self.max_size:
                 self._store.popitem(last=False)
 
+    def clear(self) -> None:
+        with self._lock:
+            self._store.clear()
+
     def __len__(self) -> int:
         with self._lock:
             return len(self._store)

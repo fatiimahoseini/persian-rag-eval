@@ -30,6 +30,9 @@ class Settings(BaseSettings):
     reranker_type: str = "auto"  # auto | cross_encoder | gemini | none
     reranker_model: str = "BAAI/bge-reranker-v2-m3"
     reranker_adapter_path: str = ""
+    vector_store: str = "local"  # local | qdrant
+    qdrant_url: str = "http://localhost:6333"
+    qdrant_api_key: str = ""
     data_dir: Path = PROJECT_ROOT / "data"
 
 
