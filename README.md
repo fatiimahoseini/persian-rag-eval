@@ -9,7 +9,7 @@ An evaluation-first Persian Question Answering (RAG) backend and reusable multi-
 
 ## Web UI Preview
 
-![Persian RAG v2.0 RTL Web UI](documents/ui-preview.jpg)
+![Persian RAG v2.0 Live Demo](documents/demo.gif)
 
 ## Key Findings
 
