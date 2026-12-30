@@ -9,6 +9,13 @@ An evaluation-first Persian Question Answering (RAG) backend and reusable multi-
 
 ![Persian RAG v2.0 RTL Web UI](documents/ui-preview.jpg)
 
+## Key Findings
+
+- **Strong lexical baseline:** After Persian normalization (`NFKC`, `ی`/`ک` unification, digit and ZWNJ cleanup), `BM25Okapi` reaches `Recall@1 = 0.9174` (`validation`) and `0.9223` (`test`) in ~`4 ms` on PQuAD.
+- **Hybrid RRF improves candidate recall:** Combining `BM25` with `ollama/bge-m3` via RRF consistently outperforms both single retrievers on `Recall@5` (`0.9912` val / `0.9918` test) and `MRR` (`0.9483` val / `0.9528` test).
+- **LoRA fine-tuning delivers the largest precision gain:** Fine-tuning `BAAI/bge-reranker-v2-m3` with LoRA and BM25 hard negatives lifts `validation` `Recall@1` from `0.9738 → 0.9860` (**46.6%** fewer rank-1 errors across `5,995` queries).
+- **Reliable abstention in smoke tests:** Grounded generation (`gemini-2.5-flash`) with strict citation prompts abstained (`"نمی‌دانم"`) on `13/15` (`validation`) and `15/15` (`test`) unanswerable smoke-test queries.
+
 ## Highlights
 
 - **Evaluation-First Progression (`v1.0.0`):** Lexical `BM25` baseline → Dense `bge-m3` → Hybrid `RRF` → Cross-Encoder `BAAI/bge-reranker-v2-m3` → **LoRA Fine-tuning** with BM25 hard negatives (`Recall@1`: `0.9738 → 0.9860`, cutting rank-1 errors by **46.6%**).
@@ -27,13 +34,20 @@ An evaluation-first Persian Question Answering (RAG) backend and reusable multi-
 | BM25 (Stage 2 Baseline) | `0.9174` | `0.9847` | `0.9451` | `4.13 ms` |
 | Dense (`ollama/bge-m3`, Stage 3) | `0.8469` | `0.9730` | `0.8999` | `536.9 ms` (e2e) / `0.13 ms` (index) |
 | Hybrid RRF (`BM25 + bge-m3`, Stage 4) | `0.9151` | `0.9912` | `0.9483` | `7.92 ms` (fusion + BM25) |
-| Hybrid + LLM Listwise Reranker (`gemini-2.5-flash`, 25q slice) | `0.8800` | `1.0000` | `0.9233` | `6.28 s` |
 | Hybrid + `BAAI/bge-reranker-v2-m3` (Stage 4, Colab T4) | `0.9738` | `0.9972` | `0.9847` | `168.32 ms` (rerank) |
 | **Hybrid + LoRA Fine-tuned Reranker (Stage 5, Colab T4)** | **`0.9860`** | **`0.9985`** | **`0.9918`** | `213.25 ms` (unmerged LoRA) |
 
+> **Hardware & latency note:** `BM25`, `Dense`, and `Hybrid` timings were measured locally (CPU + local Ollama), whereas `Cross-Encoder` and `LoRA` reranking timings were measured on a **Google Colab T4 GPU**. Do not compare wall-clock latencies directly across different hardware.
+>
+> **Excluded small-slice experiment (not directly comparable):** A `25`-query smoke test of `Hybrid + LLM Listwise Reranker` (`gemini-2.5-flash`) scored `Recall@1 = 0.8800`, `Recall@5 = 1.0000`, `MRR = 0.9233`, with `p50 = 6.28 s`. It was ruled out for production due to high latency and lower rank-1 accuracy.
+
+#### Why `BM25` Outperforms Zero-Shot Dense (`bge-m3`) on PQuAD
+
+On PQuAD, questions frequently share exact named entities, dates, and Persian surface tokens with their gold Wikipedia paragraph, and the validation corpus is relatively compact (`1,103` unique paragraphs). Once `NFKC` and Persian character normalization remove surface mismatches, exact lexical matching (`BM25`) has a natural edge over zero-shot multilingual dense embeddings served via Ollama. However, `bge-m3` recovers paraphrased and semantically related passages that `BM25` misses—which is why **Hybrid RRF** outperforms both on `Recall@5` (`0.9912`) and `MRR` (`0.9483`), feeding stronger candidate sets into the Cross-Encoder reranker.
+
 ### 2. Final Holdout Test Split (`6,088` answerable queries over `1,059` unique contexts)
 
-The `test` split remained untouched until Stage 7:
+The `test` split remained untouched until Stage 7. Holdout evaluation currently covers the local retrieval stack; evaluating the Colab-trained LoRA reranker checkpoint on `test` is tracked in [Limitations](#limitations).
 
 | Method | Recall@1 | Recall@5 | MRR |
 | :--- | :---: | :---: | :---: |
@@ -41,12 +55,21 @@ The `test` split remained untouched until Stage 7:
 | Dense (`ollama/bge-m3`) | `0.8513` | `0.9709` | `0.9026` |
 | **Hybrid RRF (`BM25 + bge-m3`)** | **`0.9238`** | **`0.9918`** | **`0.9528`** |
 
-### 3. Grounded Generation & Abstention (`gemini-2.5-flash`)
+### 3. Grounded Generation & Abstention — Small-Slice Smoke Test (`gemini-2.5-flash`)
+
+> **Statistical caveat:** These slices (`25+15` on `validation`, `20+15` on `test`) are quota-bounded **smoke tests** (Gemini free tier), not full-split benchmarks. The Exact Match gap between `0.4400` and `0.6500` reflects small-sample variance rather than a meaningful split difference.
 
 | Split / Sample | Exact Match | Token F1 | Abstention Accuracy ("نمی‌دانم") |
 | :--- | :---: | :---: | :---: |
-| `validation` slice (`25` ans + `15` unans) | `0.4400` | `0.7954` | `0.8667` (`13/15`) |
-| `test` slice (`20` ans + `15` unans) | `0.6500` | `0.8356` | `1.0000` (`15/15`) |
+| `validation` smoke test (`25` ans + `15` unans) | `0.4400` | `0.7954` | `0.8667` (`13/15`) |
+| `test` smoke test (`20` ans + `15` unans) | `0.6500` | `0.8356` | `1.0000` (`15/15`) |
+
+## Limitations
+
+- **Single extractive dataset:** PQuAD is extractive Wikipedia QA. Multi-hop reasoning, conversational queries, or specialized domain corpora can shift the balance between lexical (`BM25`) and dense (`bge-m3`) retrieval.
+- **Reranker & LoRA holdout gap:** Cross-Encoder and LoRA fine-tuning metrics are currently reported on `validation` (`5,995` queries) only; running the LoRA checkpoint on the untouched `test` split (Colab T4) is the next planned benchmark update.
+- **Small generation sample:** Generation EM, Token F1, and abstention metrics are small-slice smoke tests (`35–40` queries), not statistically powered full-split evaluations.
+- **Local embedding footprint & OCR quotas:** Dense/hybrid retrieval defaults to local Ollama (`bge-m3`). Vision-LLM OCR for scanned PDFs depends on Gemini free-tier RPM quotas or local Ollama vision throughput.
 
 ## Why Cross-Encoder Reranking & LoRA Fine-Tuning Ran on Google Colab
 
@@ -81,7 +104,9 @@ persian-rag-eval/
 
 ## Quickstart
 
-Requires **Python 3.12+**, [`uv`](https://docs.astral.sh/uv/), and local [Ollama](https://ollama.com/) (`ollama pull bge-m3`).
+Requires **Python 3.12+** and [`uv`](https://docs.astral.sh/uv/). Local [Ollama](https://ollama.com/) (`ollama pull bge-m3`) is only needed for **dense / hybrid** retrieval and local LLMs.
+
+> **Lightweight try (no Ollama required):** Run `uv run pytest` completely offline (all `73` tests mock external HTTP calls), or start `uvicorn` and chat in **BM25 mode** over `pquad-demo` using a Gemini or OpenAI API key entered in the Web UI.
 
 ```bash
 cp .env.example .env   # Optional: add GEMINI_API_KEY / OPENAI_API_KEY or VECTOR_STORE=qdrant
@@ -119,9 +144,10 @@ docker compose up --build
 - `POST /ask` — Grounded QA with citations, `"نمی‌دانم"` abstention, dynamic LLM overrides, and TTL caching.
 - `POST /ask/stream` — Server-Sent Events (`retrieval`, `token`, `done`, `error`) with live streaming and `cached` status.
 
-## Dataset Attribution
+## License & Dataset Attribution
 
-This project uses the **PQuAD** (Persian Question Answering Dataset), licensed under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
+- **Code:** Released under the [MIT License](LICENSE).
+- **Dataset:** This project uses the **PQuAD** (Persian Question Answering Dataset), licensed under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
 
 - Original repository: [AUT-NLP/PQuAD](https://github.com/AUT-NLP/PQuAD)
 - Hugging Face mirror: `Gholamreza/pquad`
