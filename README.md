@@ -1,13 +1,18 @@
 # Persian RAG & Evaluation (`persian-rag-eval`)
 
-An evaluation-first Persian Question Answering (RAG) backend built from scratch on the **PQuAD** dataset—without heavy RAG frameworks. Every retrieval, reranking, fine-tuning, and generation decision is measured quantitatively before shipping.
+An evaluation-first Persian Question Answering (RAG) backend and reusable multi-collection platform built from scratch—without heavy RAG frameworks.
+
+- **`v1.0.0` (Benchmark Core):** Scientific evaluation pipeline on the **PQuAD** dataset (`BM25` baseline → dense `bge-m3` → hybrid `RRF` → `BAAI/bge-reranker-v2-m3` → **LoRA fine-tuning** + untouched `test` holdout).
+- **`v2.0.0` (Reusable Platform):** Upload your own `.pdf`, `.txt`, and `.md` documents, manage isolated collections alongside the ready-made `pquad-demo` collection, switch LLMs dynamically (`Ollama`, `Gemini`, `OpenAI`/compatible), optionally persist vectors in **Qdrant** via REST, and chat through a built-in RTL Persian web UI (`GET /`).
 
 ## Highlights
 
-- **Evaluation-First Progression:** Lexical `BM25` baseline → Dense `bge-m3` → Hybrid `RRF` → Cross-Encoder `BAAI/bge-reranker-v2-m3` → **LoRA Fine-tuning** with BM25 hard negatives (`Recall@1`: `0.9738 → 0.9860`, cutting rank-1 errors by **46.6%**).
+- **Evaluation-First Progression (`v1.0.0`):** Lexical `BM25` baseline → Dense `bge-m3` → Hybrid `RRF` → Cross-Encoder `BAAI/bge-reranker-v2-m3` → **LoRA Fine-tuning** with BM25 hard negatives (`Recall@1`: `0.9738 → 0.9860`, cutting rank-1 errors by **46.6%**).
 - **Persian Text Normalization:** `NFKC` composition (handles decomposed PQuAD Unicode), Arabic/Persian `ی`/`ک` unification, digit normalization, and ZWNJ cleanup.
-- **Production FastAPI Backend:** `/health`, `/search`, `/ask`, and SSE streaming `/ask/stream`, bounded `TTLCache`, structured JSON logging with `X-Request-ID`, and `Docker Compose` support.
-- **Grounded Answers & Abstention:** Swappable LLM interface (`Gemini 2.5 Flash` / local `Ollama gemma3`) that cites source `doc_id`s and responds `"نمی‌دانم"` when evidence is missing.
+- **Multi-Collection Document Ingestion (`v2.0.0`):** Parse `.pdf` (`pypdf`), `.txt` (UTF-8 / CP1256 fallback), and `.md`, chunk with overlap and metadata (`filename`, `chunk_idx`, `source`), deduplicate deterministically, and isolate indexes under `data/collections/<name>/` (or optional **Qdrant** REST via `VECTOR_STORE=qdrant`).
+- **Dynamic Multi-Provider LLM (`v2.0.0`):** Local `Ollama` (with automatic `/api/tags` model discovery), `Google Gemini`, and `OpenAI` / compatible APIs (`OpenRouter`, `Groq`, etc.) with transient per-request API keys (`SecretStr`, never cached or logged).
+- **Built-In RTL Web UI (`v2.0.0`):** Zero-build Persian interface served directly on `GET /` with Drag & Drop uploads, collection management, provider selector, live SSE streaming, source citations, cache status, and `"نمی‌دانم"` abstention badges.
+- **Production FastAPI Backend:** Bounded `TTLCache`, structured JSON logging with `X-Request-ID`, and `Docker Compose` support (API + Qdrant).
 
 ## Benchmarks
 
@@ -51,17 +56,23 @@ Evaluating and fine-tuning `BAAI/bge-reranker-v2-m3` (568M parameters) requires 
 ```text
 persian-rag-eval/
 ├── src/persian_rag/
-│   ├── api/          # FastAPI app, schemas, TTL cache, JSON logging middleware
-│   ├── rag/          # normalize, chunker, bm25, embedders, vector_store, hybrid, reranker, generate, training_data
-│   ├── eval/         # metrics (Recall@k, MRR) and qa_metrics (EM, Token F1, abstention)
-│   └── config.py     # Typed pydantic-settings configuration (.env)
-├── scripts/          # EDA, BM25/Dense/Hybrid/MVP/Holdout eval runners & Colab exporter
-├── notebooks/        # Colab notebooks for Stage 4 Cross-Encoder & Stage 5 LoRA fine-tuning
-├── experiments/      # Reproducible JSON reports from Stages 1–7
-├── documents/        # Stage-by-stage engineering writeups
-├── tests/            # Pytest suite (38 tests, offline mocked HTTP)
+│   ├── api/
+│   │   ├── static/index.html   # Zero-build RTL Persian Web UI (GET /)
+│   │   ├── app.py              # FastAPI endpoints, SSE streaming, dynamic providers
+│   │   ├── cache.py            # Bounded thread-safe TTLCache
+│   │   ├── logging_utils.py    # Structured JSON logging + X-Request-ID
+│   │   └── schemas.py          # Pydantic request/response schemas
+│   ├── rag/                    # normalize, chunker, ingest, collections, bm25, embedders,
+│   │                           # vector_store, qdrant_store, hybrid, reranker, generate, training_data
+│   ├── eval/                   # metrics (Recall@k, MRR) and qa_metrics (EM, Token F1, abstention)
+│   └── config.py               # Typed pydantic-settings configuration (.env)
+├── scripts/                    # EDA, BM25/Dense/Hybrid/MVP/Holdout eval runners & Colab exporter
+├── notebooks/                  # Colab notebooks for Stage 4 Cross-Encoder & Stage 5 LoRA fine-tuning
+├── experiments/                # Reproducible JSON reports from Stages 1–7
+├── documents/                  # Stage-by-stage engineering writeups
+├── tests/                      # Pytest suite (66 tests, offline mocked HTTP)
 ├── Dockerfile
-└── docker-compose.yml
+└── docker-compose.yml          # FastAPI API + optional Qdrant vector database
 ```
 
 ## Quickstart
@@ -69,32 +80,40 @@ persian-rag-eval/
 Requires **Python 3.12+**, [`uv`](https://docs.astral.sh/uv/), and local [Ollama](https://ollama.com/) (`ollama pull bge-m3`).
 
 ```bash
-cp .env.example .env   # Add GEMINI_API_KEY (or leave blank to use local Ollama gemma3)
+cp .env.example .env   # Optional: add GEMINI_API_KEY / OPENAI_API_KEY or VECTOR_STORE=qdrant
 uv sync
 uv run ruff check .
 uv run pytest
 ```
 
-Run the API server locally:
+Run the API server & RTL Web UI locally:
 
 ```bash
 uv run uvicorn persian_rag.api.app:app --reload
+# Open http://localhost:8000/ for the Persian Web UI (or /docs for OpenAPI Swagger)
 ```
 
-Or run with **Docker Compose**:
+Or run with **Docker Compose** (API + Qdrant):
 
 ```bash
 docker compose up --build
+# Enable Qdrant backend:
+# VECTOR_STORE=qdrant docker compose up --build
 # To bundle torch/transformers/peft for CrossEncoderReranker:
 # INSTALL_RERANKER=true docker compose up --build
 ```
 
 ### API Endpoints
 
-- `GET /health` — Service status, loaded index counts, active providers, and cache hit rate.
-- `POST /search` — Retrieval (`mode: "bm25" | "dense" | "hybrid"`, `top_k`, `rerank`).
-- `POST /ask` — Grounded QA with citations, `"نمی‌دانم"` abstention, and TTL caching.
-- `POST /ask/stream` — Server-Sent Events (`retrieval`, `token`, `done`, `error`).
+- `GET /` — Built-in RTL Persian Web UI (collections, Drag & Drop upload, LLM picker, live streaming chat).
+- `GET /health` — Service status, active vector store, collection count, providers, and cache hit rate.
+- `GET /collections` — List `pquad-demo` and user collections with document counts and source filenames.
+- `DELETE /collections/{name}` — Delete a user collection (`pquad-demo` is protected).
+- `POST /ingest` — Upload `.pdf`, `.txt`, or `.md` files (`multipart/form-data`) into a collection with chunking and embedding.
+- `GET /providers/ollama/models` — Auto-discover models installed on local or custom Ollama (`/api/tags`).
+- `POST /search` — Collection-scoped retrieval (`mode: "bm25" | "dense" | "hybrid"`, `top_k`, `rerank`).
+- `POST /ask` — Grounded QA with citations, `"نمی‌دانم"` abstention, dynamic LLM overrides, and TTL caching.
+- `POST /ask/stream` — Server-Sent Events (`retrieval`, `token`, `done`, `error`) with live streaming and `cached` status.
 
 ## Dataset Attribution
 

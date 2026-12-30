@@ -8,12 +8,13 @@ import uuid
 from collections.abc import Iterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
+from pathlib import Path
 from urllib.parse import urlparse
 
 import httpx
 import numpy as np
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 
 from persian_rag.api.cache import TTLCache
 from persian_rag.api.logging_utils import configure_json_logging, request_id_ctx
@@ -57,6 +58,7 @@ from persian_rag.rag.reranker import CrossEncoderReranker, GeminiListwiseReranke
 from persian_rag.rag.vector_store import VectorIndex
 
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024
+STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 logger = configure_json_logging()
 
@@ -335,9 +337,13 @@ def create_app(state: RetrievalState | None = None) -> FastAPI:
 
     app = FastAPI(
         title="Persian RAG & Eval API",
-        version="0.3.0",
+        version="2.0.0",
         lifespan=lifespan,
     )
+
+    @app.get("/", include_in_schema=False)
+    def web_ui() -> FileResponse:
+        return FileResponse(STATIC_DIR / "index.html", media_type="text/html; charset=utf-8")
 
     @app.middleware("http")
     async def request_logging_middleware(request: Request, call_next):
@@ -657,7 +663,7 @@ def create_app(state: RetrievalState | None = None) -> FastAPI:
 
         t0 = time.perf_counter()
         try:
-            raw_hits, did_rerank, _ = _run_retrieval(
+            raw_hits, did_rerank, embed_cached = _run_retrieval(
                 st, col, req.query, req.top_k, req.mode, req.rerank
             )
         except Exception:
@@ -682,6 +688,7 @@ def create_app(state: RetrievalState | None = None) -> FastAPI:
                     "collection": col.name,
                     "mode": req.mode,
                     "reranked": did_rerank,
+                    "cached": embed_cached,
                     "hits": hits_payload,
                 },
             )

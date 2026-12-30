@@ -438,3 +438,124 @@ def test_ingest_and_collection_error_cases(tmp_path: Path) -> None:
 
         missing_ask = client.post("/ask", json={"query": "تهران؟", "collection": "ghost"})
         assert missing_ask.status_code == 404
+
+
+def _parse_sse_events(raw_body: str) -> list[tuple[str, dict]]:
+    events: list[tuple[str, dict]] = []
+    for block in raw_body.strip().split("\n\n"):
+        if not block.strip():
+            continue
+        event_name = "message"
+        data_text = ""
+        for line in block.splitlines():
+            if line.startswith("event:"):
+                event_name = line.removeprefix("event:").strip()
+            elif line.startswith("data:"):
+                data_text = line.removeprefix("data:").strip()
+        if data_text:
+            events.append((event_name, json.loads(data_text)))
+    return events
+
+
+def test_root_serves_rtl_web_ui(tmp_path: Path) -> None:
+    with _make_collection_client(tmp_path) as client:
+        resp = client.get("/")
+    assert resp.status_code == 200
+    assert resp.headers["content-type"].startswith("text/html")
+    html = resp.text
+    assert 'lang="fa"' in html
+    assert 'dir="rtl"' in html
+    assert "/collections" in html
+    assert "/ingest" in html
+    assert "/ask/stream" in html
+    assert "/providers/ollama/models" in html
+
+
+def test_e2e_upload_stream_grounded_answer_and_abstention(tmp_path: Path) -> None:
+    class _SmartGenerator:
+        name = "fake/smart-llm"
+
+        def generate(self, question: str, contexts: list[tuple[str, str]]) -> GenerationResult:
+            if "تهران" in question:
+                return GenerationResult(
+                    answer="تهران",
+                    citations=[contexts[0][0]] if contexts else [],
+                    abstained=False,
+                    model=self.name,
+                )
+            return GenerationResult(
+                answer="نمی‌دانم",
+                citations=[],
+                abstained=True,
+                model=self.name,
+            )
+
+        def generate_stream(self, question: str, contexts: list[tuple[str, str]]):
+            if "تهران" in question:
+                yield "تهران "
+                yield "پایتخت است."
+            else:
+                yield "نمی‌دانم"
+
+    demo_cache = tmp_path / "demo_cache"
+    VectorIndex(
+        doc_ids=["demo1"],
+        texts=["متن دموی پیش‌فرض"],
+        matrix=np.array([[0.0, 1.0]], dtype=np.float32),
+    ).save(demo_cache)
+    store = CollectionStore(base_dir=tmp_path / "collections", demo_cache_dir=demo_cache)
+    state = RetrievalState(
+        doc_texts={},
+        embedder=_FakeEmbedder(),
+        generator=_SmartGenerator(),
+        collections=store,
+    )
+
+    with TestClient(create_app(state)) as client:
+        ingest_resp = client.post(
+            "/ingest",
+            data={"collection": "persian-e2e", "max_words": "80", "overlap_words": "10"},
+            files=[
+                (
+                    "files",
+                    ("iran.txt", "تهران پایتخت و بزرگ‌ترین شهر ایران است.".encode(), "text/plain"),
+                )
+            ],
+        )
+        assert ingest_resp.status_code == 200
+        assert ingest_resp.json()["total_chunks_added"] >= 1
+
+        grounded = client.post(
+            "/ask/stream",
+            json={
+                "query": "پایتخت تهران کجاست؟",
+                "collection": "persian-e2e",
+                "mode": "hybrid",
+                "top_k": 1,
+            },
+        )
+        assert grounded.status_code == 200
+        g_events = _parse_sse_events(grounded.text)
+        g_by_name = {name: payload for name, payload in g_events}
+        assert g_by_name["retrieval"]["collection"] == "persian-e2e"
+        assert isinstance(g_by_name["retrieval"]["cached"], bool)
+        assert g_by_name["retrieval"]["hits"][0]["metadata"]["filename"] == "iran.txt"
+        tokens = "".join(payload["text"] for name, payload in g_events if name == "token")
+        assert tokens == "تهران پایتخت است."
+        assert g_by_name["done"]["abstained"] is False
+        assert g_by_name["done"]["citations"]
+
+        unans = client.post(
+            "/ask/stream",
+            json={
+                "query": "جمعیت سیاره مریخ چقدر است؟",
+                "collection": "persian-e2e",
+                "mode": "bm25",
+                "top_k": 1,
+            },
+        )
+        assert unans.status_code == 200
+        u_by_name = {name: payload for name, payload in _parse_sse_events(unans.text)}
+        assert u_by_name["done"]["abstained"] is True
+        assert u_by_name["done"]["answer"] == "نمی‌دانم"
+        assert u_by_name["done"]["citations"] == []

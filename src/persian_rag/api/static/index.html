@@ -1,0 +1,1191 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>پلتفرم RAG فارسی v2.0</title>
+  <style>
+    :root {
+      --bg: #f4f6f9;
+      --surface: #ffffff;
+      --surface-muted: #f8fafc;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --text-muted: #475569;
+      --primary: #0f766e;
+      --primary-hover: #0d9488;
+      --primary-soft: #ccfbf1;
+      --danger: #b91c1c;
+      --danger-soft: #fee2e2;
+      --warning: #b45309;
+      --warning-soft: #fef3c7;
+      --info: #1d4ed8;
+      --info-soft: #dbeafe;
+      --radius: 12px;
+      --shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      font-family: "Vazirmatn", "Segoe UI", Tahoma, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    header {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .brand h1 {
+      margin: 0;
+      font-size: 1.15rem;
+      font-weight: 700;
+    }
+
+    .version-tag {
+      background: var(--primary-soft);
+      color: var(--primary);
+      font-size: 0.75rem;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 999px;
+      direction: ltr;
+    }
+
+    .header-meta {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .status-pill {
+      font-size: 0.8rem;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--surface-muted);
+      border: 1px solid var(--border);
+      color: var(--text-muted);
+    }
+
+    .status-pill.ok {
+      background: #dcfce7;
+      border-color: #86efac;
+      color: #166534;
+    }
+
+    .status-pill.err {
+      background: var(--danger-soft);
+      border-color: #fca5a5;
+      color: var(--danger);
+    }
+
+    .docs-link {
+      font-size: 0.82rem;
+      color: var(--primary);
+      text-decoration: none;
+      border: 1px solid var(--border);
+      padding: 4px 10px;
+      border-radius: 8px;
+      background: var(--surface);
+    }
+
+    .docs-link:hover { border-color: var(--primary); }
+
+    .layout {
+      flex: 1;
+      display: grid;
+      grid-template-columns: 330px minmax(0, 1fr);
+      gap: 16px;
+      padding: 16px 20px;
+      max-width: 1440px;
+      width: 100%;
+      margin: 0 auto;
+    }
+
+    @media (max-width: 920px) {
+      .layout { grid-template-columns: 1fr; }
+    }
+
+    .sidebar {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 14px;
+      box-shadow: var(--shadow);
+    }
+
+    .panel h2 {
+      margin: 0 0 10px 0;
+      font-size: 0.95rem;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    label {
+      display: block;
+      font-size: 0.8rem;
+      color: var(--text-muted);
+      margin-bottom: 4px;
+      margin-top: 8px;
+    }
+
+    label:first-of-type { margin-top: 0; }
+
+    input[type="text"],
+    input[type="password"],
+    select,
+    textarea {
+      width: 100%;
+      padding: 8px 10px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-family: inherit;
+      font-size: 0.85rem;
+      background: var(--surface);
+      color: var(--text);
+    }
+
+    input[type="text"]:focus,
+    input[type="password"]:focus,
+    select:focus,
+    textarea:focus {
+      outline: none;
+      border-color: var(--primary);
+      box-shadow: 0 0 0 2px rgba(15, 118, 110, 0.15);
+    }
+
+    .ltr { direction: ltr; text-align: left; }
+
+    .row {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+
+    .row > * { flex: 1; }
+    .row > .shrink { flex: 0 0 auto; }
+
+    .btn {
+      border: 1px solid transparent;
+      border-radius: 8px;
+      padding: 7px 12px;
+      font-family: inherit;
+      font-size: 0.82rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s ease, border-color 0.15s ease;
+    }
+
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+
+    .btn-primary {
+      background: var(--primary);
+      color: #ffffff;
+    }
+    .btn-primary:hover:not(:disabled) { background: var(--primary-hover); }
+
+    .btn-ghost {
+      background: var(--surface-muted);
+      color: var(--text);
+      border-color: var(--border);
+    }
+    .btn-ghost:hover:not(:disabled) { border-color: #94a3b8; }
+
+    .btn-danger {
+      background: var(--danger-soft);
+      color: var(--danger);
+      border-color: #fecaca;
+    }
+    .btn-danger:hover:not(:disabled) { background: #fecaca; }
+
+    .dropzone {
+      margin-top: 10px;
+      border: 2px dashed #cbd5e1;
+      border-radius: 10px;
+      padding: 14px 10px;
+      text-align: center;
+      font-size: 0.82rem;
+      color: var(--text-muted);
+      cursor: pointer;
+      background: var(--surface-muted);
+      transition: border-color 0.15s, background 0.15s;
+    }
+
+    .dropzone.dragover {
+      border-color: var(--primary);
+      background: #f0fdfa;
+      color: var(--primary);
+    }
+
+    .file-list {
+      margin-top: 8px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .file-pill {
+      font-size: 0.74rem;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--info-soft);
+      color: var(--info);
+      direction: ltr;
+    }
+
+    .hint {
+      font-size: 0.74rem;
+      color: var(--text-muted);
+      margin-top: 6px;
+      line-height: 1.5;
+    }
+
+    .hint.ok { color: #166534; }
+    .hint.err { color: var(--danger); }
+
+    .security-note {
+      margin-top: 8px;
+      padding: 7px 9px;
+      font-size: 0.74rem;
+      background: #f0fdfa;
+      border: 1px solid #99f6e4;
+      border-radius: 8px;
+      color: #115e59;
+      line-height: 1.5;
+    }
+
+    .checkbox-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 8px;
+      font-size: 0.82rem;
+      color: var(--text);
+      cursor: pointer;
+    }
+
+    .checkbox-row input { width: auto; margin: 0; }
+
+    .hidden { display: none !important; }
+
+    .chat-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      display: flex;
+      flex-direction: column;
+      min-height: calc(100vh - 102px);
+      overflow: hidden;
+    }
+
+    .chat-header {
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      background: var(--surface-muted);
+    }
+
+    .starter-pills {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .pill-btn {
+      font-family: inherit;
+      font-size: 0.76rem;
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text-muted);
+      cursor: pointer;
+    }
+
+    .pill-btn:hover { border-color: var(--primary); color: var(--primary); }
+
+    .messages {
+      flex: 1;
+      overflow-y: auto;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .empty-state {
+      margin: auto;
+      text-align: center;
+      color: var(--text-muted);
+      max-width: 440px;
+      line-height: 1.7;
+      font-size: 0.9rem;
+    }
+
+    .msg {
+      display: flex;
+      flex-direction: column;
+      max-width: 88%;
+      gap: 6px;
+    }
+
+    .msg.user { align-self: flex-start; }
+    .msg.assistant { align-self: stretch; max-width: 100%; }
+
+    .bubble {
+      padding: 11px 14px;
+      border-radius: 12px;
+      line-height: 1.75;
+      font-size: 0.92rem;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    .msg.user .bubble {
+      background: var(--primary);
+      color: #ffffff;
+      border-bottom-right-radius: 4px;
+    }
+
+    .msg.assistant .bubble {
+      background: var(--surface-muted);
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-bottom-left-radius: 4px;
+    }
+
+    .msg.assistant .bubble.error {
+      background: var(--danger-soft);
+      border-color: #fca5a5;
+      color: var(--danger);
+    }
+
+    .badges {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+    }
+
+    .badge {
+      font-size: 0.72rem;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--surface-muted);
+      border: 1px solid var(--border);
+      color: var(--text-muted);
+    }
+
+    .badge.ltr { direction: ltr; }
+
+    .badge.cached {
+      background: var(--info-soft);
+      border-color: #93c5fd;
+      color: var(--info);
+      font-weight: 600;
+    }
+
+    .badge.abstain {
+      background: var(--warning-soft);
+      border-color: #fcd34d;
+      color: var(--warning);
+      font-weight: 700;
+    }
+
+    details.sources {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: var(--surface);
+      padding: 6px 10px;
+      font-size: 0.82rem;
+    }
+
+    details.sources summary {
+      cursor: pointer;
+      color: var(--primary);
+      font-weight: 600;
+      user-select: none;
+    }
+
+    .source-item {
+      border-top: 1px solid var(--border);
+      margin-top: 8px;
+      padding-top: 8px;
+    }
+
+    .source-meta {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      font-size: 0.75rem;
+      color: var(--text-muted);
+      margin-bottom: 4px;
+    }
+
+    .source-text {
+      margin: 0;
+      line-height: 1.65;
+      color: var(--text);
+      white-space: pre-wrap;
+    }
+
+    .composer {
+      border-top: 1px solid var(--border);
+      padding: 12px 16px;
+      background: var(--surface);
+      display: flex;
+      gap: 10px;
+      align-items: flex-end;
+    }
+
+    .composer textarea {
+      min-height: 46px;
+      max-height: 140px;
+      resize: vertical;
+    }
+
+    .composer-actions {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <h1>پلتفرم RAG فارسی</h1>
+      <span class="version-tag">v2.0</span>
+    </div>
+    <div class="header-meta">
+      <span id="health-pill" class="status-pill">در حال بررسی وضعیت سرور...</span>
+      <a class="docs-link" href="/docs" target="_blank" rel="noopener">مستندات API</a>
+    </div>
+  </header>
+
+  <main class="layout">
+    <aside class="sidebar">
+      <section class="panel">
+        <h2>
+          <span>کالکشن‌ها و اسناد</span>
+          <button id="refresh-collections-btn" class="btn btn-ghost" type="button">تازه‌سازی</button>
+        </h2>
+
+        <label for="collection-select">کالکشن فعال</label>
+        <div class="row">
+          <select id="collection-select"></select>
+          <button id="delete-collection-btn" class="btn btn-danger shrink" type="button">حذف</button>
+        </div>
+        <div id="collection-meta" class="hint"></div>
+
+        <label for="ingest-collection-name">نام کالکشن برای آپلود جدید</label>
+        <input id="ingest-collection-name" class="ltr" type="text" value="my-docs" placeholder="my-docs" />
+
+        <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="انتخاب یا رها کردن فایل">
+          فایل‌های PDF / TXT / MD را اینجا رها کنید یا کلیک کنید
+          <input id="file-input" type="file" accept=".pdf,.txt,.md" multiple hidden />
+        </div>
+        <div id="selected-files" class="file-list"></div>
+
+        <div class="row" style="margin-top: 10px;">
+          <button id="upload-btn" class="btn btn-primary" type="button" disabled>آپلود و ایندکس</button>
+        </div>
+        <div id="upload-status" class="hint"></div>
+      </section>
+
+      <section class="panel">
+        <h2><span>مدل زبانی (LLM)</span></h2>
+
+        <label for="provider-select">ارائه‌دهنده</label>
+        <select id="provider-select">
+          <option value="">پیش‌فرض سرور</option>
+          <option value="ollama">Ollama (لوکال)</option>
+          <option value="gemini">Google Gemini</option>
+          <option value="openai">OpenAI / سازگار</option>
+        </select>
+
+        <div id="ollama-fields" class="hidden">
+          <label for="ollama-model-select">مدل‌های نصب‌شده روی Ollama</label>
+          <div class="row">
+            <select id="ollama-model-select"></select>
+            <button id="refresh-ollama-btn" class="btn btn-ghost shrink" type="button">لیست</button>
+          </div>
+          <label for="ollama-model-custom">یا نام مدل دستی</label>
+          <input id="ollama-model-custom" class="ltr" type="text" placeholder="gemma3:12b" />
+          <label for="ollama-base-url">آدرس Ollama (اختیاری)</label>
+          <input id="ollama-base-url" class="ltr" type="text" placeholder="http://localhost:11434" />
+          <div id="ollama-status" class="hint"></div>
+        </div>
+
+        <div id="gemini-fields" class="hidden">
+          <label for="gemini-model">مدل Gemini</label>
+          <input id="gemini-model" class="ltr" type="text" value="gemini-2.5-flash" />
+          <label for="gemini-key">Gemini API Key (اختیاری اگر در .env تنظیم شده)</label>
+          <input id="gemini-key" class="ltr" type="password" placeholder="AIza..." autocomplete="off" />
+        </div>
+
+        <div id="openai-fields" class="hidden">
+          <label for="openai-model">مدل OpenAI / سازگار</label>
+          <input id="openai-model" class="ltr" type="text" value="gpt-4o-mini" />
+          <label for="openai-key">API Key (اختیاری اگر در .env تنظیم شده)</label>
+          <input id="openai-key" class="ltr" type="password" placeholder="sk-..." autocomplete="off" />
+          <label for="openai-base-url">Base URL (برای OpenRouter / Groq / ...)</label>
+          <input id="openai-base-url" class="ltr" type="text" value="https://api.openai.com/v1" />
+        </div>
+
+        <div class="security-note">
+          کلیدهای API واردشده در این صفحه فقط در حافظه همان درخواست مصرف می‌شوند و هیچ‌گاه روی دیسک یا در لاگ‌ها ذخیره نمی‌شوند.
+        </div>
+      </section>
+
+      <section class="panel">
+        <h2><span>تنظیمات بازیابی</span></h2>
+        <div class="row">
+          <div>
+            <label for="mode-select">روش بازیابی</label>
+            <select id="mode-select">
+              <option value="hybrid">Hybrid (RRF)</option>
+              <option value="bm25">BM25</option>
+              <option value="dense">Dense</option>
+            </select>
+          </div>
+          <div>
+            <label for="topk-select">تعداد منبع</label>
+            <select id="topk-select">
+              <option value="3">3</option>
+              <option value="5" selected>5</option>
+              <option value="8">8</option>
+            </select>
+          </div>
+        </div>
+        <label class="checkbox-row">
+          <input id="rerank-toggle" type="checkbox" />
+          <span>فعال‌سازی Reranker (در صورت پیکربندی روی سرور)</span>
+        </label>
+        <label class="checkbox-row">
+          <input id="stream-toggle" type="checkbox" checked />
+          <span>استریم زنده پاسخ (<code>/ask/stream</code>)</span>
+        </label>
+      </section>
+    </aside>
+
+    <section class="chat-card">
+      <div class="chat-header">
+        <strong>پرسش‌وپاسخ مستند با نمایش منبع</strong>
+        <div class="starter-pills">
+          <button class="pill-btn" type="button" data-prompt="پایتخت ایران کجاست؟">سؤال نمونه</button>
+          <button class="pill-btn" type="button" data-prompt="جمعیت سیاره مریخ در سال ۲۰۲۵ دقیقاً چند نفر است؟">آزمون «نمی‌دانم»</button>
+        </div>
+      </div>
+
+      <div id="messages" class="messages">
+        <div id="empty-state" class="empty-state">
+          کالکشن <strong>pquad-demo</strong> آماده استفاده است؛ همچنین می‌توانید فایل‌های فارسی خودتان (PDF، TXT، MD) را در پنل کناری آپلود کنید، مدل LLM دلخواه را انتخاب نمایید و پاسخ استریم همراه با منابع دقیق بگیرید.
+        </div>
+      </div>
+
+      <form id="chat-form" class="composer">
+        <textarea id="question-input" placeholder="سؤال فارسی خود را بنویسید... (Enter برای ارسال، Shift+Enter خط جدید)"></textarea>
+        <div class="composer-actions">
+          <button id="send-btn" class="btn btn-primary" type="submit">ارسال</button>
+          <button id="clear-chat-btn" class="btn btn-ghost" type="button">پاک‌سازی</button>
+        </div>
+      </form>
+    </section>
+  </main>
+
+  <script>
+    (() => {
+      const state = {
+        collections: [],
+        selectedFiles: [],
+        sending: false,
+      };
+
+      const el = {
+        healthPill: document.getElementById("health-pill"),
+        collectionSelect: document.getElementById("collection-select"),
+        collectionMeta: document.getElementById("collection-meta"),
+        refreshCollectionsBtn: document.getElementById("refresh-collections-btn"),
+        deleteCollectionBtn: document.getElementById("delete-collection-btn"),
+        ingestCollectionName: document.getElementById("ingest-collection-name"),
+        dropzone: document.getElementById("dropzone"),
+        fileInput: document.getElementById("file-input"),
+        selectedFiles: document.getElementById("selected-files"),
+        uploadBtn: document.getElementById("upload-btn"),
+        uploadStatus: document.getElementById("upload-status"),
+        providerSelect: document.getElementById("provider-select"),
+        ollamaFields: document.getElementById("ollama-fields"),
+        ollamaModelSelect: document.getElementById("ollama-model-select"),
+        ollamaModelCustom: document.getElementById("ollama-model-custom"),
+        ollamaBaseUrl: document.getElementById("ollama-base-url"),
+        ollamaStatus: document.getElementById("ollama-status"),
+        refreshOllamaBtn: document.getElementById("refresh-ollama-btn"),
+        geminiFields: document.getElementById("gemini-fields"),
+        geminiModel: document.getElementById("gemini-model"),
+        geminiKey: document.getElementById("gemini-key"),
+        openaiFields: document.getElementById("openai-fields"),
+        openaiModel: document.getElementById("openai-model"),
+        openaiKey: document.getElementById("openai-key"),
+        openaiBaseUrl: document.getElementById("openai-base-url"),
+        modeSelect: document.getElementById("mode-select"),
+        topkSelect: document.getElementById("topk-select"),
+        rerankToggle: document.getElementById("rerank-toggle"),
+        streamToggle: document.getElementById("stream-toggle"),
+        messages: document.getElementById("messages"),
+        emptyState: document.getElementById("empty-state"),
+        chatForm: document.getElementById("chat-form"),
+        questionInput: document.getElementById("question-input"),
+        sendBtn: document.getElementById("send-btn"),
+        clearChatBtn: document.getElementById("clear-chat-btn"),
+      };
+
+      function setHint(node, text, kind = "") {
+        node.textContent = text;
+        node.className = kind ? `hint ${kind}` : "hint";
+      }
+
+      async function loadHealth() {
+        try {
+          const resp = await fetch("/health");
+          if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+          const data = await resp.json();
+          el.healthPill.textContent = `آنلاین • ${data.vector_store} • ${data.collections_count} کالکشن`;
+          el.healthPill.className = "status-pill ok";
+        } catch (err) {
+          el.healthPill.textContent = `خطای اتصال: ${err.message}`;
+          el.healthPill.className = "status-pill err";
+        }
+      }
+
+      function renderSelectedCollectionMeta() {
+        const name = el.collectionSelect.value;
+        const col = state.collections.find((c) => c.name === name);
+        if (!col) {
+          el.collectionMeta.textContent = "";
+          el.deleteCollectionBtn.disabled = true;
+          return;
+        }
+        const sourceText = col.sources.length ? ` • فایل‌ها: ${col.sources.join("، ")}` : "";
+        const demoText = col.is_demo ? " (دمو، فقط‌خواندنی)" : "";
+        el.collectionMeta.textContent = `${col.doc_count} قطعه${demoText}${sourceText}`;
+        el.deleteCollectionBtn.disabled = Boolean(col.is_demo);
+      }
+
+      async function loadCollections(preferredName = null) {
+        try {
+          const prev = preferredName || el.collectionSelect.value;
+          const resp = await fetch("/collections");
+          if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+          const data = await resp.json();
+          state.collections = data.collections || [];
+          el.collectionSelect.textContent = "";
+          if (!state.collections.length) {
+            const opt = document.createElement("option");
+            opt.value = data.default_collection || "pquad-demo";
+            opt.textContent = "کالکشنی موجود نیست";
+            el.collectionSelect.appendChild(opt);
+          } else {
+            for (const col of state.collections) {
+              const opt = document.createElement("option");
+              opt.value = col.name;
+              const tag = col.is_demo ? " • دمو" : "";
+              opt.textContent = `${col.name} (${col.doc_count}${tag})`;
+              el.collectionSelect.appendChild(opt);
+            }
+            if (prev && state.collections.some((c) => c.name === prev)) {
+              el.collectionSelect.value = prev;
+            }
+          }
+          renderSelectedCollectionMeta();
+        } catch (err) {
+          setHint(el.collectionMeta, `خطا در خواندن کالکشن‌ها: ${err.message}`, "err");
+        }
+      }
+
+      async function deleteSelectedCollection() {
+        const name = el.collectionSelect.value;
+        const col = state.collections.find((c) => c.name === name);
+        if (!col || col.is_demo) return;
+        if (!window.confirm(`کالکشن «${name}» برای همیشه حذف شود؟`)) return;
+        try {
+          const resp = await fetch(`/collections/${encodeURIComponent(name)}`, { method: "DELETE" });
+          const body = await resp.json();
+          if (!resp.ok) throw new Error(body.detail || `HTTP ${resp.status}`);
+          setHint(el.uploadStatus, `کالکشن «${name}» حذف شد.`, "ok");
+          await loadCollections();
+          await loadHealth();
+        } catch (err) {
+          setHint(el.uploadStatus, `خطا در حذف کالکشن: ${err.message}`, "err");
+        }
+      }
+
+      function renderSelectedFiles() {
+        el.selectedFiles.textContent = "";
+        for (const f of state.selectedFiles) {
+          const pill = document.createElement("span");
+          pill.className = "file-pill";
+          pill.textContent = f.name;
+          el.selectedFiles.appendChild(pill);
+        }
+        el.uploadBtn.disabled = state.selectedFiles.length === 0;
+      }
+
+      function addFiles(fileList) {
+        const files = Array.from(fileList || []);
+        if (!files.length) return;
+        state.selectedFiles = files;
+        renderSelectedFiles();
+        setHint(el.uploadStatus, `${files.length} فایل آماده آپلود است.`);
+      }
+
+      async function uploadFiles() {
+        if (!state.selectedFiles.length) return;
+        const target = el.ingestCollectionName.value.trim();
+        if (!target) {
+          setHint(el.uploadStatus, "نام کالکشن را وارد کنید.", "err");
+          return;
+        }
+        const formData = new FormData();
+        formData.append("collection", target);
+        for (const f of state.selectedFiles) {
+          formData.append("files", f, f.name);
+        }
+
+        el.uploadBtn.disabled = true;
+        setHint(el.uploadStatus, "در حال پردازش، چانکینگ و امبدینگ فایل‌ها...");
+        try {
+          const resp = await fetch("/ingest", { method: "POST", body: formData });
+          const body = await resp.json();
+          if (!resp.ok) throw new Error(body.detail || `HTTP ${resp.status}`);
+          setHint(
+            el.uploadStatus,
+            `${body.total_chunks_added} قطعه جدید به «${body.collection}» اضافه شد (جمع: ${body.collection_doc_count}).`,
+            "ok"
+          );
+          state.selectedFiles = [];
+          el.fileInput.value = "";
+          renderSelectedFiles();
+          await loadCollections(body.collection);
+          await loadHealth();
+        } catch (err) {
+          setHint(el.uploadStatus, `خطای آپلود: ${err.message}`, "err");
+          el.uploadBtn.disabled = state.selectedFiles.length === 0;
+        }
+      }
+
+      async function loadOllamaModels() {
+        const customUrl = el.ollamaBaseUrl.value.trim();
+        const qs = customUrl ? `?base_url=${encodeURIComponent(customUrl)}` : "";
+        setHint(el.ollamaStatus, "در حال خواندن مدل‌های Ollama...");
+        try {
+          const resp = await fetch(`/providers/ollama/models${qs}`);
+          const data = await resp.json();
+          el.ollamaModelSelect.textContent = "";
+          if (!data.available) {
+            const opt = document.createElement("option");
+            opt.value = "";
+            opt.textContent = "Ollama در دسترس نیست";
+            el.ollamaModelSelect.appendChild(opt);
+            setHint(el.ollamaStatus, data.error || "اتصال به Ollama برقرار نشد.", "err");
+            return;
+          }
+          if (!data.models.length) {
+            const opt = document.createElement("option");
+            opt.value = "";
+            opt.textContent = "مدلی نصب نیست";
+            el.ollamaModelSelect.appendChild(opt);
+            setHint(el.ollamaStatus, "هیچ مدلی روی Ollama یافت نشد.");
+            return;
+          }
+          for (const m of data.models) {
+            const opt = document.createElement("option");
+            opt.value = m.name;
+            opt.textContent = m.parameter_size ? `${m.name} (${m.parameter_size})` : m.name;
+            el.ollamaModelSelect.appendChild(opt);
+          }
+          setHint(el.ollamaStatus, `${data.models.length} مدل روی Ollama شناسایی شد.`, "ok");
+        } catch (err) {
+          setHint(el.ollamaStatus, `خطا در کشف مدل‌ها: ${err.message}`, "err");
+        }
+      }
+
+      function updateProviderVisibility() {
+        const p = el.providerSelect.value;
+        el.ollamaFields.classList.toggle("hidden", p !== "ollama");
+        el.geminiFields.classList.toggle("hidden", p !== "gemini");
+        el.openaiFields.classList.toggle("hidden", p !== "openai");
+        if (p === "ollama") loadOllamaModels();
+      }
+
+      function buildRequestPayload(question) {
+        const payload = {
+          query: question,
+          collection: el.collectionSelect.value,
+          mode: el.modeSelect.value,
+          top_k: Number(el.topkSelect.value),
+          rerank: el.rerankToggle.checked,
+        };
+        const provider = el.providerSelect.value;
+        if (provider) payload.provider = provider;
+
+        if (provider === "ollama") {
+          const model = el.ollamaModelCustom.value.trim() || el.ollamaModelSelect.value;
+          const baseUrl = el.ollamaBaseUrl.value.trim();
+          if (model) payload.model = model;
+          if (baseUrl) payload.base_url = baseUrl;
+        } else if (provider === "gemini") {
+          const model = el.geminiModel.value.trim();
+          const key = el.geminiKey.value.trim();
+          if (model) payload.model = model;
+          if (key) payload.api_key = key;
+        } else if (provider === "openai") {
+          const model = el.openaiModel.value.trim();
+          const key = el.openaiKey.value.trim();
+          const baseUrl = el.openaiBaseUrl.value.trim();
+          if (model) payload.model = model;
+          if (key) payload.api_key = key;
+          if (baseUrl) payload.base_url = baseUrl;
+        }
+        return payload;
+      }
+
+      function createBadge(text, className = "") {
+        const span = document.createElement("span");
+        span.className = className ? `badge ${className}` : "badge";
+        span.textContent = text;
+        return span;
+      }
+
+      function renderSources(hits, citations = []) {
+        if (!hits || !hits.length) return null;
+        const citeSet = new Set(citations || []);
+        const details = document.createElement("details");
+        details.className = "sources";
+        const summary = document.createElement("summary");
+        summary.textContent = `منابع بازیابی‌شده (${hits.length})`;
+        details.appendChild(summary);
+
+        for (const hit of hits) {
+          const item = document.createElement("div");
+          item.className = "source-item";
+
+          const metaRow = document.createElement("div");
+          metaRow.className = "source-meta";
+
+          const title = document.createElement("span");
+          const meta = hit.metadata || {};
+          if (meta.filename) {
+            const idxPart = typeof meta.chunk_idx === "number" ? ` #${meta.chunk_idx}` : "";
+            title.textContent = `${meta.filename}${idxPart}`;
+          } else {
+            title.textContent = hit.doc_id;
+          }
+
+          const right = document.createElement("div");
+          right.className = "badges";
+          if (citeSet.has(hit.doc_id)) {
+            right.appendChild(createBadge("استنادشده", "cached"));
+          }
+          right.appendChild(createBadge(`امتیاز: ${Number(hit.score).toFixed(4)}`, "ltr"));
+
+          metaRow.appendChild(title);
+          metaRow.appendChild(right);
+
+          const text = document.createElement("p");
+          text.className = "source-text";
+          text.textContent = hit.text;
+
+          item.appendChild(metaRow);
+          item.appendChild(text);
+          details.appendChild(item);
+        }
+        return details;
+      }
+
+      function appendUserMessage(text) {
+        if (el.emptyState) el.emptyState.classList.add("hidden");
+        const wrapper = document.createElement("div");
+        wrapper.className = "msg user";
+        const bubble = document.createElement("div");
+        bubble.className = "bubble";
+        bubble.textContent = text;
+        wrapper.appendChild(bubble);
+        el.messages.appendChild(wrapper);
+        el.messages.scrollTop = el.messages.scrollHeight;
+      }
+
+      function createAssistantMessage() {
+        const wrapper = document.createElement("div");
+        wrapper.className = "msg assistant";
+        const bubble = document.createElement("div");
+        bubble.className = "bubble";
+        bubble.textContent = "در حال جست‌وجو و تولید پاسخ...";
+        const badges = document.createElement("div");
+        badges.className = "badges";
+        const sourcesSlot = document.createElement("div");
+        wrapper.appendChild(bubble);
+        wrapper.appendChild(badges);
+        wrapper.appendChild(sourcesSlot);
+        el.messages.appendChild(wrapper);
+        el.messages.scrollTop = el.messages.scrollHeight;
+        return { wrapper, bubble, badges, sourcesSlot };
+      }
+
+      function updateBadges(container, meta) {
+        container.textContent = "";
+        if (meta.abstained) {
+          container.appendChild(createBadge("نمی‌دانم", "abstain"));
+        }
+        if (meta.cached) {
+          container.appendChild(createBadge("از کش (cached)", "cached"));
+        }
+        if (meta.collection) {
+          container.appendChild(createBadge(`کالکشن: ${meta.collection}`));
+        }
+        if (meta.mode) {
+          container.appendChild(createBadge(meta.reranked ? `${meta.mode} + rerank` : meta.mode, "ltr"));
+        }
+        if (meta.model) {
+          container.appendChild(createBadge(meta.model, "ltr"));
+        }
+        if (typeof meta.latency_ms === "number") {
+          container.appendChild(createBadge(`${meta.latency_ms} ms`, "ltr"));
+        }
+      }
+
+      async function sendStreamRequest(payload, msgUi) {
+        const resp = await fetch("/ask/stream", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        if (!resp.ok) {
+          const errBody = await resp.json().catch(() => ({}));
+          throw new Error(errBody.detail || `HTTP ${resp.status}`);
+        }
+        if (!resp.body) throw new Error("پاسخ استریم خالی است");
+
+        const reader = resp.body.getReader();
+        const decoder = new TextDecoder("utf-8");
+        let buffer = "";
+        let retrievedHits = [];
+        let retrievalMeta = {
+          collection: payload.collection,
+          mode: payload.mode,
+          reranked: false,
+          cached: false,
+        };
+        let answerText = "";
+        let startedTokens = false;
+
+        function handleBlock(block) {
+          let eventName = "message";
+          const dataLines = [];
+          for (const line of block.split(/\r?\n/)) {
+            if (line.startsWith("event:")) {
+              eventName = line.slice(6).trim();
+            } else if (line.startsWith("data:")) {
+              dataLines.push(line.slice(5).trim());
+            }
+          }
+          if (!dataLines.length) return;
+          const data = JSON.parse(dataLines.join("\n"));
+
+          if (eventName === "retrieval") {
+            retrievedHits = data.hits || [];
+            retrievalMeta = {
+              collection: data.collection || payload.collection,
+              mode: data.mode || payload.mode,
+              reranked: Boolean(data.reranked),
+              cached: Boolean(data.cached),
+            };
+            updateBadges(msgUi.badges, retrievalMeta);
+            const sourcesEl = renderSources(retrievedHits, []);
+            if (sourcesEl) {
+              msgUi.sourcesSlot.textContent = "";
+              msgUi.sourcesSlot.appendChild(sourcesEl);
+            }
+          } else if (eventName === "token") {
+            if (!startedTokens) {
+              msgUi.bubble.textContent = "";
+              startedTokens = true;
+            }
+            answerText += data.text || "";
+            msgUi.bubble.textContent = answerText;
+            el.messages.scrollTop = el.messages.scrollHeight;
+          } else if (eventName === "error") {
+            msgUi.bubble.className = "bubble error";
+            msgUi.bubble.textContent = `خطا: ${data.detail || "خطای نامشخص"}`;
+          } else if (eventName === "done") {
+            msgUi.bubble.textContent = data.answer || answerText || "نمی‌دانم";
+            updateBadges(msgUi.badges, {
+              ...retrievalMeta,
+              abstained: Boolean(data.abstained),
+              model: data.model,
+              latency_ms: data.latency_ms,
+            });
+            const sourcesEl = renderSources(retrievedHits, data.citations || []);
+            if (sourcesEl) {
+              msgUi.sourcesSlot.textContent = "";
+              msgUi.sourcesSlot.appendChild(sourcesEl);
+            }
+          }
+        }
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const parts = buffer.split(/\r?\n\r?\n/);
+          buffer = parts.pop() || "";
+          for (const part of parts) {
+            if (part.trim()) handleBlock(part);
+          }
+        }
+        if (buffer.trim()) handleBlock(buffer);
+      }
+
+      async function sendJsonRequest(payload, msgUi) {
+        const resp = await fetch("/ask", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const data = await resp.json();
+        if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
+        msgUi.bubble.textContent = data.answer;
+        updateBadges(msgUi.badges, {
+          abstained: Boolean(data.abstained),
+          cached: Boolean(data.cached),
+          collection: data.collection,
+          mode: data.mode,
+          reranked: Boolean(data.reranked),
+          model: data.model,
+          latency_ms: data.latency_ms,
+        });
+        const sourcesEl = renderSources(data.hits || [], data.citations || []);
+        if (sourcesEl) {
+          msgUi.sourcesSlot.textContent = "";
+          msgUi.sourcesSlot.appendChild(sourcesEl);
+        }
+      }
+
+      async function submitQuestion(rawQuestion) {
+        const question = rawQuestion.trim();
+        if (!question || state.sending) return;
+        state.sending = true;
+        el.sendBtn.disabled = true;
+        el.questionInput.value = "";
+
+        appendUserMessage(question);
+        const msgUi = createAssistantMessage();
+        const payload = buildRequestPayload(question);
+
+        try {
+          if (el.streamToggle.checked) {
+            await sendStreamRequest(payload, msgUi);
+          } else {
+            await sendJsonRequest(payload, msgUi);
+          }
+        } catch (err) {
+          msgUi.bubble.className = "bubble error";
+          msgUi.bubble.textContent = `خطا: ${err.message}`;
+        } finally {
+          state.sending = false;
+          el.sendBtn.disabled = false;
+          el.messages.scrollTop = el.messages.scrollHeight;
+        }
+      }
+
+      // Wire events
+      el.collectionSelect.addEventListener("change", renderSelectedCollectionMeta);
+      el.refreshCollectionsBtn.addEventListener("click", () => loadCollections());
+      el.deleteCollectionBtn.addEventListener("click", deleteSelectedCollection);
+
+      el.dropzone.addEventListener("click", () => el.fileInput.click());
+      el.dropzone.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          el.fileInput.click();
+        }
+      });
+      el.fileInput.addEventListener("change", (e) => addFiles(e.target.files));
+      el.dropzone.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        el.dropzone.classList.add("dragover");
+      });
+      el.dropzone.addEventListener("dragleave", () => el.dropzone.classList.remove("dragover"));
+      el.dropzone.addEventListener("drop", (e) => {
+        e.preventDefault();
+        el.dropzone.classList.remove("dragover");
+        addFiles(e.dataTransfer.files);
+      });
+      el.uploadBtn.addEventListener("click", uploadFiles);
+
+      el.providerSelect.addEventListener("change", updateProviderVisibility);
+      el.refreshOllamaBtn.addEventListener("click", loadOllamaModels);
+
+      el.chatForm.addEventListener("submit", (e) => {
+        e.preventDefault();
+        submitQuestion(el.questionInput.value);
+      });
+      el.questionInput.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" && !e.shiftKey) {
+          e.preventDefault();
+          submitQuestion(el.questionInput.value);
+        }
+      });
+      el.clearChatBtn.addEventListener("click", () => {
+        el.messages.textContent = "";
+        if (el.emptyState) {
+          el.emptyState.classList.remove("hidden");
+          el.messages.appendChild(el.emptyState);
+        }
+      });
+      for (const btn of document.querySelectorAll(".pill-btn[data-prompt]")) {
+        btn.addEventListener("click", () => submitQuestion(btn.dataset.prompt || ""));
+      }
+
+      // Initialize
+      loadHealth();
+      loadCollections();
+      updateProviderVisibility();
+    })();
+  </script>
+</body>
+</html>
