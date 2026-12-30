@@ -7,6 +7,7 @@ import io
 from dataclasses import dataclass
 from pathlib import Path
 
+import pymupdf
 import pypdf
 from pypdf.errors import PyPdfError
 
@@ -42,6 +43,40 @@ def _sanitize_filename(filename: str) -> str:
     return clean_name
 
 
+def _extract_pdf_text(data: bytes, clean_name: str) -> str:
+    """Extract PDF text with pypdf first, falling back to PyMuPDF for tricky/Persian PDFs."""
+    try:
+        reader = pypdf.PdfReader(io.BytesIO(data))
+        if getattr(reader, "is_encrypted", False):
+            reader.decrypt("")
+        pages = [page.extract_text() or "" for page in reader.pages]
+        text = "\n\n".join(t for t in pages if t.strip())
+        if text:
+            return text
+        layout_pages: list[str] = []
+        for page in reader.pages:
+            try:
+                layout_pages.append(page.extract_text(extraction_mode="layout") or "")
+            except TypeError:
+                layout_pages.append(page.extract_text() or "")
+        layout_text = "\n\n".join(t for t in layout_pages if t.strip())
+        if layout_text:
+            return layout_text
+    except (PyPdfError, ValueError, OSError):
+        pass
+
+    # PyMuPDF handles complex CMap/ToUnicode tables and Word/Canva Persian PDFs far better.
+    try:
+        with pymupdf.open(stream=data, filetype="pdf") as doc:
+            if doc.needs_pass:
+                doc.authenticate("")
+            pages = [page.get_text("text") or "" for page in doc]
+    except Exception as exc:
+        raise ValueError(f"Failed to parse PDF '{clean_name}': {exc}") from exc
+
+    return "\n\n".join(t for t in pages if t.strip())
+
+
 def extract_text_from_bytes(data: bytes, filename: str) -> str:
     """Extract raw text from supported document bytes (.pdf, .txt, .md)."""
     clean_name = _sanitize_filename(filename)
@@ -59,13 +94,7 @@ def extract_text_from_bytes(data: bytes, filename: str) -> str:
                 continue
         raise ValueError(f"Could not decode text file '{clean_name}' as UTF-8 or CP1256")
 
-    try:
-        reader = pypdf.PdfReader(io.BytesIO(data))
-        pages = [page.extract_text() or "" for page in reader.pages]
-    except (PyPdfError, ValueError, OSError) as exc:
-        raise ValueError(f"Failed to parse PDF '{clean_name}': {exc}") from exc
-
-    return "\n\n".join(text for text in pages if text.strip())
+    return _extract_pdf_text(data, clean_name)
 
 
 def extract_text_from_file(path: Path) -> str:

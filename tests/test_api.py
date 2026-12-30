@@ -439,6 +439,15 @@ def test_ingest_and_collection_error_cases(tmp_path: Path) -> None:
         missing_ask = client.post("/ask", json={"query": "تهران؟", "collection": "ghost"})
         assert missing_ask.status_code == 404
 
+        empty_upload = client.post(
+            "/ingest",
+            data={"collection": "empty-col"},
+            files=[("files", ("blank.txt", b"   \n\t  ", "text/plain"))],
+        )
+        assert empty_upload.status_code == 400
+        assert "No extractable text" in empty_upload.json()["detail"]
+        assert not (tmp_path / "collections" / "empty-col").exists()
+
 
 def _parse_sse_events(raw_body: str) -> list[tuple[str, dict]]:
     events: list[tuple[str, dict]] = []

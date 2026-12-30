@@ -210,14 +210,14 @@ class CollectionStore:
         existing = self._collections.get(col_name)
         if existing is not None and existing.is_demo:
             raise ValueError(f"Demo collection '{col_name}' is read-only")
+        if not chunks:
+            return 0
 
         col = (
             existing
             if existing is not None
             else self.create(col_name, embed_model=embedder.name)
         )
-        if not chunks:
-            return 0
 
         # Prevent mixing vectors produced by incompatible embedding models/spaces.
         if col.doc_count > 0 and col.embed_model is not None and col.embed_model != embedder.name:

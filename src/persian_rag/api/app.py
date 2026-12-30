@@ -489,6 +489,7 @@ def create_app(state: RetrievalState | None = None) -> FastAPI:
             )
 
         file_results: list[IngestFileResult] = []
+        total_parsed = 0
         total_added = 0
         for upload in files:
             filename = upload.filename or "document.txt"
@@ -505,7 +506,7 @@ def create_app(state: RetrievalState | None = None) -> FastAPI:
                     max_words=max_words,
                     overlap_words=overlap_words,
                 )
-                added = st.collections.add_chunks(col_name, chunks, st.embedder)
+                added = st.collections.add_chunks(col_name, chunks, st.embedder) if chunks else 0
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
             except httpx.HTTPError as exc:
@@ -521,7 +522,18 @@ def create_app(state: RetrievalState | None = None) -> FastAPI:
                     chunks_added=added,
                 )
             )
+            total_parsed += len(chunks)
             total_added += added
+
+        if total_parsed == 0:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "No extractable text was found in the uploaded file(s). "
+                    "If this is a scanned/image-only PDF, run OCR first or upload "
+                    "a text-based PDF/TXT/MD."
+                ),
+            )
 
         if total_added > 0:
             st.ask_cache.clear()

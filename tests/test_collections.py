@@ -202,3 +202,10 @@ def test_empty_vector_index_search_and_register_in_memory(tmp_path: Path) -> Non
     )
     store.register_in_memory(in_mem)
     assert store.has_collection("mem-col")
+
+
+def test_add_empty_chunks_does_not_create_collection(tmp_path: Path) -> None:
+    store = CollectionStore(tmp_path / "collections")
+    assert store.add_chunks("never-created", [], FakeEmbedder()) == 0
+    assert not store.has_collection("never-created")
+    assert not (tmp_path / "collections" / "never-created").exists()

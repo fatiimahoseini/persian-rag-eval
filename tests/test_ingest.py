@@ -139,3 +139,18 @@ def test_ingest_and_extract_from_file(tmp_path: Path) -> None:
     assert chunks[0].filename == "sample.md"
     assert chunks[0].source == str(path)
     assert "مستند شماره 1" in chunks[0].text
+
+
+def test_pdf_falls_back_to_pymupdf_when_pypdf_returns_empty(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class EmptyPdfReader:
+        is_encrypted = False
+
+        def __init__(self, _stream: object) -> None:
+            self.pages = [SimpleNamespace(extract_text=lambda: "")]
+
+    pdf_bytes = _build_minimal_pdf("Recovered by PyMuPDF")
+    monkeypatch.setattr(pypdf, "PdfReader", EmptyPdfReader)
+    extracted = extract_text_from_bytes(pdf_bytes, "tricky.pdf")
+    assert "Recovered by PyMuPDF" in extracted

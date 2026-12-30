@@ -1004,11 +1004,19 @@
           const resp = await fetch("/ingest", { method: "POST", body: formData });
           const body = await resp.json();
           if (!resp.ok) throw new Error(body.detail || `HTTP ${resp.status}`);
-          setHint(
-            el.uploadStatus,
-            `${body.total_chunks_added} قطعه جدید به «${body.collection}» اضافه شد (جمع: ${body.collection_doc_count}).`,
-            "ok"
-          );
+          if (body.total_chunks_added === 0) {
+            setHint(
+              el.uploadStatus,
+              `محتوای این فایل قبلاً در «${body.collection}» موجود بود (جمع: ${body.collection_doc_count}).`,
+              "ok"
+            );
+          } else {
+            setHint(
+              el.uploadStatus,
+              `${body.total_chunks_added} قطعه جدید به «${body.collection}» اضافه شد (جمع: ${body.collection_doc_count}).`,
+              "ok"
+            );
+          }
           state.selectedFiles = [];
           el.fileInput.value = "";
           renderSelectedFiles();
