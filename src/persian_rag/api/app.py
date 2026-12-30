@@ -9,6 +9,7 @@ from collections.abc import Iterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Literal
 from urllib.parse import urlparse
 
 import httpx
@@ -53,6 +54,7 @@ from persian_rag.rag.generate import (
 from persian_rag.rag.hybrid import HybridRetriever
 from persian_rag.rag.ingest import ingest_bytes
 from persian_rag.rag.normalize import normalize_text
+from persian_rag.rag.ocr import GeminiOCR, OCRProvider, OllamaOCR
 from persian_rag.rag.qdrant_store import QdrantVectorStore
 from persian_rag.rag.reranker import CrossEncoderReranker, GeminiListwiseReranker, Reranker
 from persian_rag.rag.vector_store import VectorIndex
@@ -82,6 +84,73 @@ class RetrievalState:
     settings: Settings = field(default_factory=get_settings)
     ollama_http_client: httpx.Client | None = None
     collections: CollectionStore | None = None
+    ocr_provider: OCRProvider | None = None
+
+
+class _TrackingOCRProvider:
+    """Wrap an OCRProvider to detect whether OCR actually ran on a file."""
+
+    def __init__(self, inner: OCRProvider) -> None:
+        self._inner = inner
+        self.name = inner.name
+        self.used = False
+
+    def extract_page_text(self, image_bytes: bytes, mime_type: str = "image/png") -> str:
+        self.used = True
+        return self._inner.extract_page_text(image_bytes, mime_type=mime_type)
+
+    def extract_pages_text(self, images: list[bytes], mime_type: str = "image/png") -> str:
+        self.used = True
+        if hasattr(self._inner, "extract_pages_text"):
+            return str(self._inner.extract_pages_text(images, mime_type=mime_type))
+        parts = [self._inner.extract_page_text(img, mime_type=mime_type) for img in images]
+        return "\n\n".join(p for p in parts if p.strip())
+
+
+def _resolve_ocr_provider(
+    st: RetrievalState,
+    provider: Literal["auto", "gemini", "ollama"],
+    model: str | None,
+    api_key: str | None,
+    base_url: str | None,
+) -> tuple[OCRProvider, bool, str]:
+    """Select an injected or ephemeral Vision-LLM OCR provider for scanned PDFs."""
+    has_override = any(val for val in (model, api_key, base_url)) or provider != "auto"
+    if st.ocr_provider is not None and not has_override:
+        return st.ocr_provider, False, ""
+
+    req_key = (api_key or "").strip()
+    validated_base_url = _validate_http_url(base_url) if base_url else None
+    env_gemini_key = (
+        st.settings.gemini_api_key if _is_configured_key(st.settings.gemini_api_key) else ""
+    )
+
+    chosen = provider
+    if chosen == "auto":
+        chosen = "gemini" if (req_key or env_gemini_key) else "ollama"
+
+    if chosen == "gemini":
+        resolved_key = req_key or env_gemini_key
+        if not resolved_key:
+            raise HTTPException(
+                status_code=400,
+                detail="Gemini API key is required for Gemini OCR "
+                "(set GEMINI_API_KEY or pass it in the Gemini panel)",
+            )
+        return (
+            GeminiOCR(api_key=resolved_key, model=model or st.settings.gemini_llm_model),
+            True,
+            resolved_key,
+        )
+
+    return (
+        OllamaOCR(
+            model=model or st.settings.ollama_llm_model,
+            base_url=validated_base_url or st.settings.ollama_base_url,
+        ),
+        True,
+        "",
+    )
 
 
 def _is_configured_key(key: str) -> bool:
@@ -466,6 +535,12 @@ def create_app(state: RetrievalState | None = None) -> FastAPI:
         collection: str = Form(...),
         max_words: int = Form(default=150, ge=20, le=1000),
         overlap_words: int = Form(default=30, ge=0, le=500),
+        ocr: bool = Form(default=False),
+        ocr_provider: Literal["auto", "gemini", "ollama"] = Form(default="auto"),
+        ocr_model: str | None = Form(default=None),
+        ocr_api_key: str | None = Form(default=None),
+        ocr_base_url: str | None = Form(default=None),
+        ocr_max_pages: int = Form(default=20, ge=1, le=50),
     ) -> IngestResponse:
         st: RetrievalState = app.state.retrieval
         if st.collections is None or st.embedder is None:
@@ -488,42 +563,73 @@ def create_app(state: RetrievalState | None = None) -> FastAPI:
                 status_code=400, detail=f"Demo collection '{DEFAULT_COLLECTION}' is read-only"
             )
 
+        active_ocr: OCRProvider | None = None
+        is_ephemeral_ocr = False
+        ocr_secret = ""
+        if ocr:
+            active_ocr, is_ephemeral_ocr, ocr_secret = _resolve_ocr_provider(
+                st, ocr_provider, ocr_model, ocr_api_key, ocr_base_url
+            )
+
         file_results: list[IngestFileResult] = []
         total_parsed = 0
         total_added = 0
-        for upload in files:
-            filename = upload.filename or "document.txt"
-            data = upload.file.read()
-            if len(data) > MAX_UPLOAD_BYTES:
-                raise HTTPException(
-                    status_code=413,
-                    detail=f"File '{filename}' exceeds max size of {MAX_UPLOAD_BYTES} bytes",
-                )
-            try:
-                chunks = ingest_bytes(
-                    data,
-                    filename,
-                    max_words=max_words,
-                    overlap_words=overlap_words,
-                )
-                added = st.collections.add_chunks(col_name, chunks, st.embedder) if chunks else 0
-            except ValueError as exc:
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
-            except httpx.HTTPError as exc:
-                raise HTTPException(
-                    status_code=502,
-                    detail=f"Ingestion backend error ({st.embedder.name}): {exc}",
-                ) from exc
+        try:
+            for upload in files:
+                filename = upload.filename or "document.txt"
+                data = upload.file.read()
+                if len(data) > MAX_UPLOAD_BYTES:
+                    raise HTTPException(
+                        status_code=413,
+                        detail=f"File '{filename}' exceeds max size of {MAX_UPLOAD_BYTES} bytes",
+                    )
+                tracker = _TrackingOCRProvider(active_ocr) if active_ocr is not None else None
+                try:
+                    chunks = ingest_bytes(
+                        data,
+                        filename,
+                        max_words=max_words,
+                        overlap_words=overlap_words,
+                        ocr_provider=tracker,
+                        ocr_max_pages=ocr_max_pages,
+                    )
+                except ValueError as exc:
+                    raise HTTPException(
+                        status_code=400, detail=_sanitize_error(str(exc), ocr_secret)
+                    ) from exc
+                except (httpx.HTTPError, RuntimeError) as exc:
+                    ocr_name = active_ocr.name if active_ocr else "ocr"
+                    raise HTTPException(
+                        status_code=502,
+                        detail=f"OCR backend error ({ocr_name}): "
+                        f"{_sanitize_error(str(exc), ocr_secret)}",
+                    ) from exc
 
-            file_results.append(
-                IngestFileResult(
-                    filename=filename,
-                    chunks_parsed=len(chunks),
-                    chunks_added=added,
+                try:
+                    added = (
+                        st.collections.add_chunks(col_name, chunks, st.embedder) if chunks else 0
+                    )
+                except ValueError as exc:
+                    raise HTTPException(status_code=400, detail=str(exc)) from exc
+                except httpx.HTTPError as exc:
+                    raise HTTPException(
+                        status_code=502,
+                        detail=f"Ingestion backend error ({st.embedder.name}): {exc}",
+                    ) from exc
+
+                file_results.append(
+                    IngestFileResult(
+                        filename=filename,
+                        chunks_parsed=len(chunks),
+                        chunks_added=added,
+                        ocr_used=bool(tracker and tracker.used),
+                    )
                 )
-            )
-            total_parsed += len(chunks)
-            total_added += added
+                total_parsed += len(chunks)
+                total_added += added
+        finally:
+            if is_ephemeral_ocr and active_ocr is not None and hasattr(active_ocr, "close"):
+                active_ocr.close()
 
         if total_parsed == 0:
             raise HTTPException(

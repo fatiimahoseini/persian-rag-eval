@@ -108,6 +108,7 @@ class IngestFileResult(BaseModel):
     filename: str
     chunks_parsed: int
     chunks_added: int
+    ocr_used: bool = False
 
 
 class IngestResponse(BaseModel):

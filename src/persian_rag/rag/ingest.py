@@ -12,6 +12,7 @@ import pypdf
 from pypdf.errors import PyPdfError
 
 from persian_rag.rag.chunker import chunk_text
+from persian_rag.rag.ocr import OCRProvider, ocr_pdf_bytes
 
 SUPPORTED_EXTENSIONS: frozenset[str] = frozenset({".pdf", ".txt", ".md"})
 
@@ -77,7 +78,13 @@ def _extract_pdf_text(data: bytes, clean_name: str) -> str:
     return "\n\n".join(t for t in pages if t.strip())
 
 
-def extract_text_from_bytes(data: bytes, filename: str) -> str:
+def extract_text_from_bytes(
+    data: bytes,
+    filename: str,
+    *,
+    ocr_provider: OCRProvider | None = None,
+    ocr_max_pages: int = 30,
+) -> str:
     """Extract raw text from supported document bytes (.pdf, .txt, .md)."""
     clean_name = _sanitize_filename(filename)
     ext = Path(clean_name).suffix.lower()
@@ -94,12 +101,25 @@ def extract_text_from_bytes(data: bytes, filename: str) -> str:
                 continue
         raise ValueError(f"Could not decode text file '{clean_name}' as UTF-8 or CP1256")
 
-    return _extract_pdf_text(data, clean_name)
+    text = _extract_pdf_text(data, clean_name)
+    if not text.strip() and ocr_provider is not None:
+        return ocr_pdf_bytes(data, ocr_provider, max_pages=ocr_max_pages)
+    return text
 
 
-def extract_text_from_file(path: Path) -> str:
+def extract_text_from_file(
+    path: Path,
+    *,
+    ocr_provider: OCRProvider | None = None,
+    ocr_max_pages: int = 30,
+) -> str:
     """Read a supported document from disk and extract its raw text."""
-    return extract_text_from_bytes(path.read_bytes(), path.name)
+    return extract_text_from_bytes(
+        path.read_bytes(),
+        path.name,
+        ocr_provider=ocr_provider,
+        ocr_max_pages=ocr_max_pages,
+    )
 
 
 def ingest_bytes(
@@ -109,10 +129,17 @@ def ingest_bytes(
     source: str | None = None,
     max_words: int = 150,
     overlap_words: int = 30,
+    ocr_provider: OCRProvider | None = None,
+    ocr_max_pages: int = 30,
 ) -> list[DocumentChunk]:
     """Parse, normalize, and chunk document bytes into metadata-tagged chunks."""
     clean_name = _sanitize_filename(filename)
-    raw_text = extract_text_from_bytes(data, clean_name)
+    raw_text = extract_text_from_bytes(
+        data,
+        clean_name,
+        ocr_provider=ocr_provider,
+        ocr_max_pages=ocr_max_pages,
+    )
     pieces = chunk_text(raw_text, max_words=max_words, overlap_words=overlap_words)
     if not pieces:
         return []
@@ -138,6 +165,8 @@ def ingest_file(
     source: str | None = None,
     max_words: int = 150,
     overlap_words: int = 30,
+    ocr_provider: OCRProvider | None = None,
+    ocr_max_pages: int = 30,
 ) -> list[DocumentChunk]:
     """Parse, normalize, and chunk a document file from disk."""
     return ingest_bytes(
@@ -146,4 +175,6 @@ def ingest_file(
         source=source if source is not None else str(path),
         max_words=max_words,
         overlap_words=overlap_words,
+        ocr_provider=ocr_provider,
+        ocr_max_pages=ocr_max_pages,
     )

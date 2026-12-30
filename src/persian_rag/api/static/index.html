@@ -732,6 +732,23 @@
         </div>
         <div id="selected-files" class="file-list"></div>
 
+        <label class="checkbox-row">
+          <input id="ocr-toggle" type="checkbox" checked />
+          <span>OCR خودکار برای PDFهای اسکن‌شده</span>
+        </label>
+        <div id="ocr-options" class="row" style="margin-top: 6px;">
+          <select id="ocr-provider" aria-label="موتور OCR">
+            <option value="auto">خودکار (Gemini / Ollama)</option>
+            <option value="gemini">Gemini Vision</option>
+            <option value="ollama">Ollama Vision</option>
+          </select>
+          <select id="ocr-max-pages" class="shrink" aria-label="حداکثر صفحه OCR">
+            <option value="10">10 صفحه</option>
+            <option value="20" selected>20 صفحه</option>
+            <option value="40">40 صفحه</option>
+          </select>
+        </div>
+
         <div class="row" style="margin-top: 10px;">
           <button id="upload-btn" class="btn btn-primary" type="button" disabled>آپلود و ایندکس</button>
         </div>
@@ -858,6 +875,10 @@
         dropzone: document.getElementById("dropzone"),
         fileInput: document.getElementById("file-input"),
         selectedFiles: document.getElementById("selected-files"),
+        ocrToggle: document.getElementById("ocr-toggle"),
+        ocrOptions: document.getElementById("ocr-options"),
+        ocrProvider: document.getElementById("ocr-provider"),
+        ocrMaxPages: document.getElementById("ocr-max-pages"),
         uploadBtn: document.getElementById("upload-btn"),
         uploadStatus: document.getElementById("upload-status"),
         providerSelect: document.getElementById("provider-select"),
@@ -997,13 +1018,35 @@
         for (const f of state.selectedFiles) {
           formData.append("files", f, f.name);
         }
+        if (el.ocrToggle.checked) {
+          formData.append("ocr", "true");
+          formData.append("ocr_provider", el.ocrProvider.value);
+          formData.append("ocr_max_pages", el.ocrMaxPages.value);
+          const gKey = el.geminiKey.value.trim();
+          const oModel = el.ollamaModelCustom.value.trim() || el.ollamaModelSelect.value;
+          const oUrl = el.ollamaBaseUrl.value.trim();
+          if (el.ocrProvider.value === "gemini" || el.ocrProvider.value === "auto") {
+            if (gKey) formData.append("ocr_api_key", gKey);
+          }
+          if (el.ocrProvider.value === "ollama") {
+            if (oModel) formData.append("ocr_model", oModel);
+            if (oUrl) formData.append("ocr_base_url", oUrl);
+          }
+        }
 
         el.uploadBtn.disabled = true;
-        setHint(el.uploadStatus, "در حال پردازش، چانکینگ و امبدینگ فایل‌ها...");
+        setHint(
+          el.uploadStatus,
+          el.ocrToggle.checked
+            ? "در حال پردازش فایل‌ها (در صورت اسکن‌بودن، OCR ممکن است کمی زمان ببرد)..."
+            : "در حال پردازش، چانکینگ و امبدینگ فایل‌ها..."
+        );
         try {
           const resp = await fetch("/ingest", { method: "POST", body: formData });
           const body = await resp.json();
           if (!resp.ok) throw new Error(body.detail || `HTTP ${resp.status}`);
+          const usedOcr = (body.files || []).some((f) => f.ocr_used);
+          const ocrNote = usedOcr ? " (با OCR)" : "";
           if (body.total_chunks_added === 0) {
             setHint(
               el.uploadStatus,
@@ -1013,7 +1056,7 @@
           } else {
             setHint(
               el.uploadStatus,
-              `${body.total_chunks_added} قطعه جدید به «${body.collection}» اضافه شد (جمع: ${body.collection_doc_count}).`,
+              `${body.total_chunks_added} قطعه جدید${ocrNote} به «${body.collection}» اضافه شد (جمع: ${body.collection_doc_count}).`,
               "ok"
             );
           }
@@ -1376,6 +1419,9 @@
         addFiles(e.dataTransfer.files);
       });
       el.uploadBtn.addEventListener("click", uploadFiles);
+      el.ocrToggle.addEventListener("change", () => {
+        el.ocrOptions.classList.toggle("hidden", !el.ocrToggle.checked);
+      });
 
       el.providerSelect.addEventListener("change", updateProviderVisibility);
       el.refreshOllamaBtn.addEventListener("click", loadOllamaModels);

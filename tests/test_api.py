@@ -568,3 +568,46 @@ def test_e2e_upload_stream_grounded_answer_and_abstention(tmp_path: Path) -> Non
         assert u_by_name["done"]["abstained"] is True
         assert u_by_name["done"]["answer"] == "نمی‌دانم"
         assert u_by_name["done"]["citations"] == []
+
+
+def test_ingest_scanned_pdf_with_ocr_succeeds(tmp_path: Path) -> None:
+    import pymupdf
+
+    class _FakeOCR:
+        name = "fake/vision-ocr"
+
+        def extract_page_text(self, image_bytes: bytes, mime_type: str = "image/png") -> str:
+            return "تهران پایتخت ایران و مرکز طراحی وب است."
+
+    doc = pymupdf.open()
+    page = doc.new_page(width=200, height=200)
+    page.draw_rect(pymupdf.Rect(10, 10, 190, 190), color=(0, 0, 0), width=1)
+    scanned_bytes = doc.tobytes()
+    doc.close()
+
+    store = CollectionStore(base_dir=tmp_path / "collections")
+    state = RetrievalState(
+        doc_texts={},
+        embedder=_FakeEmbedder(),
+        generator=_FakeGenerator(),
+        collections=store,
+        ocr_provider=_FakeOCR(),
+    )
+
+    with TestClient(create_app(state)) as client:
+        resp = client.post(
+            "/ingest",
+            data={"collection": "scanned-docs", "ocr": "true", "ocr_max_pages": "5"},
+            files=[("files", ("scan.pdf", scanned_bytes, "application/pdf"))],
+        )
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["total_chunks_added"] >= 1
+        assert body["files"][0]["ocr_used"] is True
+
+        search_resp = client.post(
+            "/search",
+            json={"query": "طراحی وب", "collection": "scanned-docs", "mode": "bm25", "top_k": 1},
+        )
+        assert search_resp.status_code == 200
+        assert "طراحی وب" in search_resp.json()["hits"][0]["text"]
