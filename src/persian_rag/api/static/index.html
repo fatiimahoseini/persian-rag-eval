@@ -4,6 +4,12 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>پلتفرم RAG فارسی v2.0</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;600;700&display=swap"
+    rel="stylesheet"
+  />
   <style>
     :root {
       --bg: #f4f6f9;
@@ -37,6 +43,16 @@
       flex-direction: column;
     }
 
+    h1, h2, h3, .chat-header strong {
+      font-family: "Vazirmatn", "Segoe UI", Tahoma, sans-serif;
+      font-weight: 600;
+      letter-spacing: 0;
+    }
+
+    .chat-header strong {
+      font-size: 0.96rem;
+    }
+
     header {
       background: var(--surface);
       border-bottom: 1px solid var(--border);
@@ -56,8 +72,8 @@
 
     .brand h1 {
       margin: 0;
-      font-size: 1.15rem;
-      font-weight: 700;
+      font-size: 1.2rem;
+      line-height: 1.3;
     }
 
     .version-tag {
@@ -141,7 +157,7 @@
 
     .panel h2 {
       margin: 0 0 10px 0;
-      font-size: 0.95rem;
+      font-size: 0.96rem;
       display: flex;
       align-items: center;
       justify-content: space-between;
