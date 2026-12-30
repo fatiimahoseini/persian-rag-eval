@@ -376,8 +376,8 @@
       align-items: center;
     }
 
-    .row > * { flex: 1; }
-    .row > .shrink { flex: 0 0 auto; }
+    .row > * { flex: 1; min-width: 0; }
+    .row > .shrink { flex: 0 0 auto; width: auto; }
 
     .btn {
       border: 1px solid transparent;
@@ -596,11 +596,11 @@
       border-radius: 14px;
       line-height: 1.8;
       font-size: 0.92rem;
-      white-space: pre-wrap;
       word-break: break-word;
     }
 
     .msg.user .bubble {
+      white-space: pre-wrap;
       background: linear-gradient(135deg, var(--primary), #3b82f6);
       color: #ffffff;
       border-bottom-right-radius: 4px;
@@ -612,6 +612,61 @@
       border: 1px solid var(--border);
       color: var(--text);
       border-bottom-left-radius: 4px;
+    }
+
+    .msg.assistant .bubble p {
+      margin: 0 0 0.55em;
+    }
+
+    .msg.assistant .bubble p:last-child {
+      margin-bottom: 0;
+    }
+
+    .msg.assistant .bubble ul,
+    .msg.assistant .bubble ol {
+      margin: 0.35em 0 0.55em;
+      padding-inline-start: 1.35em;
+    }
+
+    .msg.assistant .bubble ul:last-child,
+    .msg.assistant .bubble ol:last-child {
+      margin-bottom: 0;
+    }
+
+    .msg.assistant .bubble li {
+      margin-bottom: 0.25em;
+    }
+
+    .msg.assistant .bubble strong {
+      font-weight: 600;
+      color: var(--text);
+    }
+
+    .msg.assistant .bubble h3,
+    .msg.assistant .bubble h4 {
+      margin: 0.5em 0 0.3em;
+      font-size: 0.96rem;
+      font-weight: 600;
+    }
+
+    .msg.assistant .bubble pre {
+      direction: ltr;
+      text-align: left;
+      background: #161b2e;
+      color: #e2e8f0;
+      border-radius: 10px;
+      padding: 10px 12px;
+      overflow-x: auto;
+      margin: 0.55em 0;
+      font-size: 0.8rem;
+      line-height: 1.6;
+    }
+
+    .msg.assistant .bubble pre code {
+      background: transparent;
+      border: none;
+      color: inherit;
+      padding: 0;
     }
 
     .msg.assistant .bubble.error {
@@ -1299,6 +1354,139 @@
         }
       }
 
+      function appendInlineMarkdown(parent, text) {
+        // Parse `code`, **bold**, and *italic* using safe DOM nodes only (no innerHTML).
+        const tokenRe = /(`[^`]+`|\*\*[^*]+\*\*|(?<!\*)\*(?!\s)[^*\n]+?(?<!\s)\*(?!\*))/g;
+        let lastIndex = 0;
+        let match;
+        while ((match = tokenRe.exec(text)) !== null) {
+          if (match.index > lastIndex) {
+            parent.appendChild(document.createTextNode(text.slice(lastIndex, match.index)));
+          }
+          const tok = match[0];
+          if (tok.startsWith("`") && tok.endsWith("`")) {
+            const codeEl = document.createElement("code");
+            codeEl.textContent = tok.slice(1, -1);
+            parent.appendChild(codeEl);
+          } else if (tok.startsWith("**") && tok.endsWith("**")) {
+            const strongEl = document.createElement("strong");
+            strongEl.textContent = tok.slice(2, -2);
+            parent.appendChild(strongEl);
+          } else {
+            const emEl = document.createElement("em");
+            emEl.textContent = tok.slice(1, -1);
+            parent.appendChild(emEl);
+          }
+          lastIndex = match.index + tok.length;
+        }
+        if (lastIndex < text.length) {
+          parent.appendChild(document.createTextNode(text.slice(lastIndex)));
+        }
+      }
+
+      function renderMarkdownInto(container, rawText) {
+        container.textContent = "";
+        const lines = String(rawText || "").replace(/\r\n/g, "\n").split("\n");
+        let paraLines = [];
+        let listEl = null;
+        let listType = null;
+        let inCode = false;
+        let codeLines = [];
+
+        function flushParagraph() {
+          if (!paraLines.length) return;
+          const p = document.createElement("p");
+          paraLines.forEach((line, idx) => {
+            if (idx > 0) p.appendChild(document.createElement("br"));
+            appendInlineMarkdown(p, line);
+          });
+          container.appendChild(p);
+          paraLines = [];
+        }
+
+        function flushList() {
+          if (!listEl) return;
+          container.appendChild(listEl);
+          listEl = null;
+          listType = null;
+        }
+
+        function flushCode() {
+          const pre = document.createElement("pre");
+          const code = document.createElement("code");
+          code.textContent = codeLines.join("\n");
+          pre.appendChild(code);
+          container.appendChild(pre);
+          codeLines = [];
+          inCode = false;
+        }
+
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (trimmed.startsWith("```")) {
+            flushParagraph();
+            flushList();
+            if (inCode) {
+              flushCode();
+            } else {
+              inCode = true;
+              codeLines = [];
+            }
+            continue;
+          }
+          if (inCode) {
+            codeLines.push(line);
+            continue;
+          }
+          if (!trimmed) {
+            flushParagraph();
+            flushList();
+            continue;
+          }
+          const headingMatch = trimmed.match(/^(#{1,4})\s+(.*)$/);
+          if (headingMatch) {
+            flushParagraph();
+            flushList();
+            const h = document.createElement(headingMatch[1].length <= 2 ? "h3" : "h4");
+            appendInlineMarkdown(h, headingMatch[2]);
+            container.appendChild(h);
+            continue;
+          }
+          const ulMatch = trimmed.match(/^[-*•]\s+(.*)$/);
+          if (ulMatch) {
+            flushParagraph();
+            if (listType !== "ul") {
+              flushList();
+              listEl = document.createElement("ul");
+              listType = "ul";
+            }
+            const li = document.createElement("li");
+            appendInlineMarkdown(li, ulMatch[1]);
+            listEl.appendChild(li);
+            continue;
+          }
+          const olMatch = trimmed.match(/^[0-9۰-۹]+[.)]\s+(.*)$/);
+          if (olMatch) {
+            flushParagraph();
+            if (listType !== "ol") {
+              flushList();
+              listEl = document.createElement("ol");
+              listType = "ol";
+            }
+            const li = document.createElement("li");
+            appendInlineMarkdown(li, olMatch[1]);
+            listEl.appendChild(li);
+            continue;
+          }
+          flushList();
+          paraLines.push(line);
+        }
+
+        if (inCode) flushCode();
+        flushParagraph();
+        flushList();
+      }
+
       async function sendStreamRequest(payload, msgUi) {
         const resp = await fetch("/ask/stream", {
           method: "POST",
@@ -1357,13 +1545,13 @@
               startedTokens = true;
             }
             answerText += data.text || "";
-            msgUi.bubble.textContent = answerText;
+            renderMarkdownInto(msgUi.bubble, answerText);
             el.messages.scrollTop = el.messages.scrollHeight;
           } else if (eventName === "error") {
             msgUi.bubble.className = "bubble error";
             msgUi.bubble.textContent = `خطا: ${data.detail || "خطای نامشخص"}`;
           } else if (eventName === "done") {
-            msgUi.bubble.textContent = data.answer || answerText || "نمی‌دانم";
+            renderMarkdownInto(msgUi.bubble, data.answer || answerText || "نمی‌دانم");
             updateBadges(msgUi.badges, {
               ...retrievalMeta,
               abstained: Boolean(data.abstained),
@@ -1399,7 +1587,7 @@
         });
         const data = await resp.json();
         if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
-        msgUi.bubble.textContent = data.answer;
+        renderMarkdownInto(msgUi.bubble, data.answer);
         updateBadges(msgUi.badges, {
           abstained: Boolean(data.abstained),
           cached: Boolean(data.cached),
