@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, SecretStr
 
 
 class HealthResponse(BaseModel):
@@ -45,6 +45,27 @@ class AskRequest(BaseModel):
     top_k: int = Field(default=5, ge=1, le=10)
     mode: Literal["bm25", "dense", "hybrid"] = "hybrid"
     rerank: bool = False
+    provider: Literal["ollama", "gemini", "openai"] | None = None
+    model: str | None = Field(default=None, min_length=1, max_length=128)
+    api_key: SecretStr | None = Field(
+        default=None,
+        description="Transient per-request API key; never logged or persisted.",
+    )
+    base_url: str | None = Field(default=None, max_length=256)
+
+
+class OllamaModelItem(BaseModel):
+    name: str
+    size_bytes: int | None = None
+    parameter_size: str | None = None
+    family: str | None = None
+
+
+class OllamaModelsResponse(BaseModel):
+    base_url: str
+    available: bool
+    models: list[OllamaModelItem]
+    error: str | None = None
 
 
 class AskResponse(BaseModel):

@@ -1,12 +1,19 @@
 """Unit tests for FastAPI retrieval (/search) and grounded QA (/ask) endpoints."""
 
+import io
+import json
+import logging
+
 import httpx
 import numpy as np
+import pytest
 from fastapi.testclient import TestClient
 
+from persian_rag.api import app as app_module
 from persian_rag.api.app import RetrievalState, create_app
+from persian_rag.config import Settings
 from persian_rag.rag.bm25 import BM25Retriever
-from persian_rag.rag.generate import GenerationResult
+from persian_rag.rag.generate import GenerationResult, OpenAIGenerator
 from persian_rag.rag.vector_store import VectorIndex
 
 
@@ -156,3 +163,172 @@ def test_search_dense_returns_502_when_embedder_fails() -> None:
         resp = client.post("/search", json={"query": "تهران", "mode": "dense"})
     assert resp.status_code == 502
     assert "Embedding backend error" in resp.json()["detail"]
+
+
+def test_ollama_models_endpoint_returns_models_and_handles_unreachable() -> None:
+    def ok_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "models": [
+                    {
+                        "name": "gemma3:12b",
+                        "size": 8100000000,
+                        "details": {"parameter_size": "12B", "family": "gemma3"},
+                    }
+                ]
+            },
+        )
+
+    def fail_handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("Connection refused")
+
+    ok_client = httpx.Client(transport=httpx.MockTransport(ok_handler))
+    ok_state = RetrievalState(doc_texts={}, ollama_http_client=ok_client)
+    with TestClient(create_app(ok_state)) as client:
+        resp = client.get("/providers/ollama/models")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["available"] is True
+    assert [m["name"] for m in data["models"]] == ["gemma3:12b"]
+
+    fail_client = httpx.Client(transport=httpx.MockTransport(fail_handler))
+    fail_state = RetrievalState(doc_texts={}, ollama_http_client=fail_client)
+    with TestClient(create_app(fail_state)) as client:
+        resp = client.get("/providers/ollama/models")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["available"] is False
+    assert data["models"] == []
+    assert "Ollama unavailable" in data["error"]
+
+
+def test_ask_dynamic_openai_provider_uses_transient_key_without_logging_or_caching(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    secret_key = "sk-super-secret-test"
+    seen_auth: list[str] = []
+
+    def mock_handler(request: httpx.Request) -> httpx.Response:
+        seen_auth.append(request.headers.get("authorization", ""))
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {"message": {"content": json.dumps({"answer": "تهران", "citations": ["d1"]})}}
+                ]
+            },
+        )
+
+    def fake_openai_ctor(
+        api_key: str,
+        model: str = "gpt-4o-mini",
+        base_url: str = "https://api.openai.com/v1",
+        timeout: float = 45.0,
+    ) -> OpenAIGenerator:
+        gen = OpenAIGenerator(api_key=api_key, model=model, base_url=base_url, timeout=timeout)
+        gen._client = httpx.Client(
+            transport=httpx.MockTransport(mock_handler),
+            headers={"Authorization": f"Bearer {api_key}"},
+        )
+        return gen
+
+    monkeypatch.setattr(app_module, "OpenAIGenerator", fake_openai_ctor)
+
+    log_buf = io.StringIO()
+    log_handler = logging.StreamHandler(log_buf)
+    logger = logging.getLogger("persian_rag")
+    logger.addHandler(log_handler)
+    try:
+        payload = {
+            "query": "پایتخت ایران کجاست؟",
+            "top_k": 1,
+            "provider": "openai",
+            "model": "gpt-4o-mini",
+            "api_key": secret_key,
+            "base_url": "https://api.example.com/v1",
+        }
+        with _make_client() as client:
+            resp1 = client.post("/ask", json=payload)
+            resp2 = client.post("/ask", json=payload)
+    finally:
+        logger.removeHandler(log_handler)
+
+    assert resp1.status_code == 200
+    assert resp2.status_code == 200
+    assert resp1.json()["model"] == "openai/gpt-4o-mini"
+    assert resp1.json()["cached"] is False
+    assert resp2.json()["cached"] is False
+    assert seen_auth == [f"Bearer {secret_key}", f"Bearer {secret_key}"]
+    assert secret_key not in log_buf.getvalue()
+
+
+def test_ask_stream_dynamic_provider_override(monkeypatch: pytest.MonkeyPatch) -> None:
+    sse_body = (
+        'data: {"choices":[{"delta":{"content":"تهران "}}]}\n\n'
+        'data: {"choices":[{"delta":{"content":"است."}}]}\n\n'
+        "data: [DONE]\n\n"
+    )
+
+    def mock_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=sse_body.encode())
+
+    def fake_openai_ctor(
+        api_key: str,
+        model: str = "gpt-4o-mini",
+        base_url: str = "https://api.openai.com/v1",
+        timeout: float = 45.0,
+    ) -> OpenAIGenerator:
+        gen = OpenAIGenerator(api_key=api_key, model=model, base_url=base_url, timeout=timeout)
+        gen._client = httpx.Client(transport=httpx.MockTransport(mock_handler))
+        return gen
+
+    monkeypatch.setattr(app_module, "OpenAIGenerator", fake_openai_ctor)
+
+    with _make_client() as client:
+        resp = client.post(
+            "/ask/stream",
+            json={
+                "query": "پایتخت ایران کجاست؟",
+                "top_k": 1,
+                "provider": "openai",
+                "model": "gpt-4o-mini",
+                "api_key": "sk-stream-secret",
+            },
+        )
+
+    assert resp.status_code == 200
+    assert "event: token" in resp.text
+    assert '"model": "openai/gpt-4o-mini"' in resp.text
+    assert "تهران" in resp.text
+
+
+def test_ask_dynamic_provider_validation_errors() -> None:
+    empty_settings = Settings(_env_file=None, gemini_api_key="", openai_api_key="")
+    docs = [("d1", "تهران پایتخت ایران است.")]
+    state = RetrievalState(
+        doc_texts=dict(docs),
+        bm25=BM25Retriever(docs),
+        vector_index=VectorIndex(
+            doc_ids=["d1"],
+            texts=[docs[0][1]],
+            matrix=np.array([[1.0, 0.0]], dtype=np.float32),
+        ),
+        embedder=_FakeEmbedder(),
+        generator=_FakeGenerator(),
+        settings=empty_settings,
+    )
+    with TestClient(create_app(state)) as client:
+        missing_openai = client.post("/ask", json={"query": "تهران؟", "provider": "openai"})
+        missing_gemini = client.post("/ask", json={"query": "تهران؟", "provider": "gemini"})
+        bad_url = client.post(
+            "/ask",
+            json={"query": "تهران؟", "provider": "openai", "api_key": "k", "base_url": "ftp://bad"},
+        )
+
+    assert missing_openai.status_code == 400
+    assert "OpenAI API key" in missing_openai.json()["detail"]
+    assert missing_gemini.status_code == 400
+    assert "Gemini API key" in missing_gemini.json()["detail"]
+    assert bad_url.status_code == 400
+    assert "base_url" in bad_url.json()["detail"]

@@ -77,6 +77,52 @@ def _parse_json_response(
     return cleaned or "نمی‌دانم", []
 
 
+@dataclass(frozen=True)
+class OllamaModelInfo:
+    """Metadata for a model installed on a local or remote Ollama server."""
+
+    name: str
+    size_bytes: int | None = None
+    parameter_size: str | None = None
+    family: str | None = None
+
+
+def list_ollama_models(
+    base_url: str = "http://localhost:11434",
+    timeout: float = 5.0,
+    client: httpx.Client | None = None,
+) -> list[OllamaModelInfo]:
+    """Fetch installed Ollama models from /api/tags, sorted by model name."""
+    clean_url = base_url.rstrip("/")
+    tags_url = f"{clean_url}/api/tags"
+    if client is None:
+        with httpx.Client(timeout=timeout, trust_env=not _is_local_url(clean_url)) as http_client:
+            resp = http_client.get(tags_url)
+    else:
+        resp = client.get(tags_url)
+
+    resp.raise_for_status()
+    raw_models = resp.json().get("models") or []
+    models: list[OllamaModelInfo] = []
+    for item in raw_models:
+        name = str(item.get("name") or "").strip()
+        if not name:
+            continue
+        details = item.get("details") or {}
+        size_val = item.get("size")
+        param_size = details.get("parameter_size")
+        family = details.get("family")
+        models.append(
+            OllamaModelInfo(
+                name=name,
+                size_bytes=int(size_val) if isinstance(size_val, int) else None,
+                parameter_size=str(param_size) if param_size else None,
+                family=str(family) if family else None,
+            )
+        )
+    return sorted(models, key=lambda m: m.name)
+
+
 class GeminiGenerator:
     """Grounded QA generator backed by Google Gemini generateContent REST API."""
 
@@ -154,6 +200,9 @@ class GeminiGenerator:
                     if text:
                         yield text
 
+    def close(self) -> None:
+        self._client.close()
+
 
 class OllamaGenerator:
     """Grounded QA generator backed by a local Ollama /api/chat endpoint."""
@@ -225,3 +274,94 @@ class OllamaGenerator:
                 token = chunk.get("message", {}).get("content")
                 if token:
                     yield token
+
+    def close(self) -> None:
+        self._client.close()
+
+
+class OpenAIGenerator:
+    """Grounded QA generator for OpenAI and compatible Chat Completions APIs."""
+
+    def __init__(
+        self,
+        api_key: str,
+        model: str = "gpt-4o-mini",
+        base_url: str = "https://api.openai.com/v1",
+        timeout: float = 45.0,
+    ) -> None:
+        if not api_key:
+            raise ValueError("API key is required for OpenAIGenerator")
+        self.model = model
+        self.name = f"openai/{model}"
+        self.base_url = base_url.rstrip("/")
+        self._endpoint = f"{self.base_url}/chat/completions"
+        # Pass the bearer token solely on the HTTP client header without storing it on self.
+        self._client = httpx.Client(
+            timeout=timeout,
+            trust_env=not _is_local_url(self.base_url),
+            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+        )
+
+    def generate(self, question: str, contexts: list[tuple[str, str]]) -> GenerationResult:
+        if not contexts:
+            return GenerationResult(
+                answer="نمی‌دانم", citations=[], abstained=True, model=self.name
+            )
+        payload = {
+            "model": self.model,
+            "temperature": 0.0,
+            "response_format": {"type": "json_object"},
+            "messages": [
+                {"role": "system", "content": _SYSTEM_PROMPT},
+                {"role": "user", "content": _build_user_prompt(question, contexts)},
+            ],
+        }
+        body = post_json_with_retry(self._client, self._endpoint, payload)
+        raw_text = body["choices"][0]["message"]["content"] or ""
+        usage = body.get("usage") or {}
+        valid_ids = {doc_id for doc_id, _ in contexts}
+        answer, citations = _parse_json_response(raw_text, valid_ids)
+        abstained = is_abstention(answer)
+        if abstained:
+            citations = []
+        return GenerationResult(
+            answer=answer,
+            citations=citations,
+            abstained=abstained,
+            model=self.name,
+            input_tokens=usage.get("prompt_tokens"),
+            output_tokens=usage.get("completion_tokens"),
+        )
+
+    def generate_stream(self, question: str, contexts: list[tuple[str, str]]) -> Iterator[str]:
+        """Yield incremental Persian answer tokens via OpenAI-compatible SSE streaming."""
+        if not contexts:
+            yield "نمی‌دانم"
+            return
+        payload = {
+            "model": self.model,
+            "temperature": 0.0,
+            "stream": True,
+            "messages": [
+                {"role": "system", "content": _STREAM_SYSTEM_PROMPT},
+                {"role": "user", "content": _build_user_prompt(question, contexts)},
+            ],
+        }
+        with self._client.stream("POST", self._endpoint, json=payload) as resp:
+            resp.raise_for_status()
+            for line in resp.iter_lines():
+                if not line.startswith("data:"):
+                    continue
+                raw = line.removeprefix("data:").strip()
+                if not raw or raw == "[DONE]":
+                    continue
+                chunk = json.loads(raw)
+                choices = chunk.get("choices") or []
+                if not choices:
+                    continue
+                token = (choices[0].get("delta") or {}).get("content")
+                if token:
+                    yield token
+
+    def close(self) -> None:
+        self._client.close()

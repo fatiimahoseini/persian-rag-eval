@@ -24,6 +24,9 @@ class Settings(BaseSettings):
     ollama_llm_model: str = "gemma3:12b"
     gemini_embed_model: str = "gemini-embedding-001"
     gemini_llm_model: str = "gemini-2.5-flash"
+    openai_api_key: str = ""
+    openai_base_url: str = "https://api.openai.com/v1"
+    openai_llm_model: str = "gpt-4o-mini"
     reranker_type: str = "auto"  # auto | cross_encoder | gemini | none
     reranker_model: str = "BAAI/bge-reranker-v2-m3"
     reranker_adapter_path: str = ""
