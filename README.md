@@ -5,6 +5,8 @@ An evaluation-first Persian Question Answering (RAG) backend and reusable multi-
 - **`v1.0.0` (Benchmark Core):** Scientific evaluation pipeline on the **PQuAD** dataset (`BM25` baseline → dense `bge-m3` → hybrid `RRF` → `BAAI/bge-reranker-v2-m3` → **LoRA fine-tuning** + untouched `test` holdout).
 - **`v2.0.0` (Reusable Platform):** Upload your own `.pdf`, `.txt`, and `.md` documents, manage isolated collections alongside the ready-made `pquad-demo` collection, switch LLMs dynamically (`Ollama`, `Gemini`, `OpenAI`/compatible), optionally persist vectors in **Qdrant** via REST, and chat through a built-in RTL Persian web UI (`GET /`).
 
+> **Persian Engineering Case Study:** Read the full walkthrough of Stages 1–7 and `v2.0.0` on [fatiimahoseini.ir/blog/fa/persian-rag-eval-case-study](https://fatiimahoseini.ir/blog/fa/persian-rag-eval-case-study/).
+
 ## Web UI Preview
 
 ![Persian RAG v2.0 RTL Web UI](documents/ui-preview.jpg)
